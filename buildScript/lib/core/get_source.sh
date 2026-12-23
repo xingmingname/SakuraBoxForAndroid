@@ -17,7 +17,7 @@ checkout_pinned_source() {
       echo "Error: $source_dir exists but is not a Git checkout; refusing to replace it."
       return 1
     fi
-    git -c http.sslBackend=openssl clone --no-checkout "$source_url" "$source_dir"
+    git clone --no-checkout "$source_url" "$source_dir"
   fi
 
   git_in_source() {
