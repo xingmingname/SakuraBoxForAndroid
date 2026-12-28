@@ -10,7 +10,6 @@ import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.utils.Commandline
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import libcore.Libcore
 import java.io.File
 import java.io.IOException
@@ -43,23 +42,13 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         }
 
         @DelicateCoroutinesApi
-        suspend fun looper(onRestartCallback: (suspend () -> Unit)?) {
-            var running = true
+        suspend fun looper() {
             val cmdName = File(cmd.first()).nameWithoutExtension
-            val exitChannel = Channel<Int>()
             try {
                 while (true) {
-                    thread(name = "stderr-$cmdName") {
-                        streamLogger(process.errorStream) { Libcore.nekoLogPrintln("[$cmdName] $it") }
-                    }
-                    thread(name = "stdout-$cmdName") {
-                        streamLogger(process.inputStream) { Libcore.nekoLogPrintln("[$cmdName] $it") }
-                        // this thread also acts as a daemon thread for waitFor
-                        runBlocking { exitChannel.send(process.waitFor()) }
-                    }
                     val startTime = SystemClock.elapsedRealtime()
-                    val exitCode = exitChannel.receive()
-                    running = false
+                    val exitCode = waitForExit(process, cmdName)
+                    currentCoroutineContext().ensureActive()
                     when {
                         SystemClock.elapsedRealtime() - startTime < 1000 -> throw IOException(
                             "$cmdName exits too fast (exit code: $exitCode)"
@@ -70,31 +59,47 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
                     }
                     Logs.i("restart process: ${Commandline.toString(cmd)} (last exit code: $exitCode)")
                     start()
-                    running = true
-                    onRestartCallback?.invoke()
                 }
             } catch (e: IOException) {
                 Logs.w("error occurred. stop guard: ${Commandline.toString(cmd)}")
                 GlobalScope.launch(Dispatchers.Main) { onFatal(e) }
+            }
+        }
+
+        private suspend fun waitForExit(child: Process, name: String): Int {
+            // A cancelled receiver must not lose the only exit signal during shutdown.
+            val exit = CompletableDeferred<Int>()
+            thread(name = "stderr-$name") {
+                streamLogger(child.errorStream) { Libcore.nekoLogPrintln("[$name] $it") }
+            }
+            thread(name = "stdout-$name") {
+                try {
+                    streamLogger(child.inputStream) { Libcore.nekoLogPrintln("[$name] $it") }
+                } finally {
+                    exit.complete(child.waitFor())
+                }
+            }
+            try {
+                return exit.await()
             } finally {
-                if (running) withContext(NonCancellable) {  // clean-up cannot be cancelled
+                if (!exit.isCompleted) withContext(NonCancellable) {
                     if (Build.VERSION.SDK_INT < 24) {
                         try {
-                            Os.kill(pid.get(process) as Int, OsConstants.SIGTERM)
+                            Os.kill(pid.get(child) as Int, OsConstants.SIGTERM)
                         } catch (e: ErrnoException) {
                             if (e.errno != OsConstants.ESRCH) Logs.w(e)
                         } catch (e: ReflectiveOperationException) {
                             Logs.w(e)
                         }
-                        if (withTimeoutOrNull(500) { exitChannel.receive() } != null) return@withContext
+                        if (withTimeoutOrNull(500) { exit.await() } != null) return@withContext
                     }
-                    process.destroy()                       // kill the process
+                    child.destroy()
                     if (Build.VERSION.SDK_INT >= 26) {
-                        if (withTimeoutOrNull(1000) { exitChannel.receive() } != null) return@withContext
-                        process.destroyForcibly()           // Force to kill the process if it's still alive
+                        if (withTimeoutOrNull(1000) { exit.await() } != null) return@withContext
+                        child.destroyForcibly()
                     }
-                    exitChannel.receive()
-                }                                           // otherwise process already exited, nothing to be done
+                    exit.await()
+                }
             }
         }
     }
@@ -102,16 +107,16 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
     override val coroutineContext = Dispatchers.Main.immediate + Job()
     var processCount = 0
 
-    @MainThread
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun start(
         cmd: List<String>,
         env: MutableMap<String, String> = mutableMapOf(),
-        onRestartCallback: (suspend () -> Unit)? = null
     ) {
         Logs.i("start process: ${Commandline.toString(cmd)}")
         Guard(cmd, env).apply {
             start() // if start fails, IOException will be thrown directly
-            launch { looper(onRestartCallback) }
+            // A test can close this pool before Main dispatches the newly started child.
+            launch(start = CoroutineStart.ATOMIC) { looper() }
         }
         processCount += 1
     }

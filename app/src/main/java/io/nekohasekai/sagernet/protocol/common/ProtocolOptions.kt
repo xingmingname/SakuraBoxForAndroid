@@ -1,11 +1,16 @@
 package io.nekohasekai.sagernet.fmt
 
+import com.google.gson.GsonBuilder
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
+import com.google.gson.ToNumberPolicy
+import com.google.gson.reflect.TypeToken
 import io.nekohasekai.sagernet.fmt.http.HttpBean
 import io.nekohasekai.sagernet.fmt.hysteria.HysteriaBean
+import io.nekohasekai.sagernet.fmt.snell.SnellBean
+import io.nekohasekai.sagernet.fmt.snell.validateSnellDialFields
 import io.nekohasekai.sagernet.fmt.tuic.TuicBean
 import io.nekohasekai.sagernet.fmt.v2ray.StandardV2RayBean
 import io.nekohasekai.sagernet.fmt.v2ray.VMessBean
@@ -15,6 +20,9 @@ import java.math.BigDecimal
 
 /** Native outbound fields stored in the versioned common bean extension. */
 object ProtocolOptions {
+    private val outboundGson = GsonBuilder().setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE).create()
+    private val optionMapType = object : TypeToken<Map<String, Any?>>() {}.type
+
     enum class Kind { TEXT, PEM, DURATION, INTEGER, BOOLEAN, LIST, PINS, CHOICE }
     data class Field(val path: String, val kind: Kind, val min: Long = 0,
                      val max: Long = Int.MAX_VALUE.toLong(), val choices: List<String> = emptyList())
@@ -37,11 +45,15 @@ object ProtocolOptions {
 
     /** A copy for generated configuration. Hidden legacy data remains intact in the saved bean. */
     fun effectiveOptions(bean: AbstractBean, root: JsonObject): JsonObject {
+        if (bean is SnellBean) {
+            validateSnellDialFields(root)
+            return root.deepCopy()
+        }
         if (bean is io.nekohasekai.sagernet.fmt.sudoku.SudokuBean) return root.deepCopy()
         if (bean is io.nekohasekai.sagernet.fmt.nakis.NakisBean) return io.nekohasekai.sagernet.fmt.nakis.NakisOptions.effectiveOptions(root)
-        var result = ConnectionSecurity.effectiveOptions(bean, root)
+        val result = ConnectionSecurity.effectiveOptions(bean, root)
         fun omit(path: String) {
-            result = set(result, Field(path, Kind.TEXT), "")
+            setOnCopy(result, Field(path, Kind.TEXT), "")
         }
         if (isNativeQuic(bean)) omit("tls.ech.query_server_name")
         if (protocol(bean) in setOf("vless", "vmess", "trojan")) omit("transport.permit_without_stream")
@@ -50,7 +62,7 @@ object ProtocolOptions {
             result.remove("transport") // HTTP outbound path/headers are top-level and remain supported.
         }
         if (protocol(bean) == "hysteria2") {
-            result = set(result, Field("tls.alpn", Kind.LIST), "h3")
+            setOnCopy(result, Field("tls.alpn", Kind.LIST), "h3")
         }
         if (result.get("tls")?.isJsonObject == true)
             MtlsOptions.omitBlankInline(result.getAsJsonObject("tls"))
@@ -140,16 +152,18 @@ object ProtocolOptions {
     }
 
     /** Preserve every other key, including unknown custom advanced settings. Never coerce a scalar parent. */
-    fun set(root: JsonObject, field: Field, input: String): JsonObject {
-        val result = root.deepCopy()
+    fun set(root: JsonObject, field: Field, input: String): JsonObject =
+        root.deepCopy().also { setOnCopy(it, field, input) }
+
+    private fun setOnCopy(copy: JsonObject, field: Field, input: String) {
         val parts = field.path.split('.')
-        var target = result
+        var target = copy
         val parents = mutableListOf<Pair<JsonObject, String>>()
         val value = value(field, input)
         for (part in parts.dropLast(1)) {
             val child = target.get(part)
             require(child == null || child.isJsonObject) { "${field.path}: parent $part must be an object; use the JSON editor" }
-            if (child == null && value == null) return result
+            if (child == null && value == null) return
             val obj = child?.asJsonObject ?: JsonObject().also { target.add(part, it) }
             parents += target to part
             target = obj
@@ -158,7 +172,6 @@ object ProtocolOptions {
         for ((parent, key) in parents.asReversed()) {
             if (parent.getAsJsonObject(key).size() == 0) parent.remove(key) else break
         }
-        return result
     }
 
     internal fun validationOutbound(bean: AbstractBean, stored: JsonObject): JsonObject? {
@@ -197,7 +210,13 @@ object ProtocolOptions {
         ConnectionSecurity.hasAdditionalOptions(bean) ||
             (bean is StandardV2RayBean && ConnectionSecurity.mode(bean) == ConnectionSecurity.Mode.REALITY &&
                 (bean is HttpBean || bean is VMessBean && !bean.isVLESS)) ||
-            try { fields(bean).any { get(parse(NodeJson.legacyOutbound(bean)), it.path) != null } } catch (_: Exception) { false }
+            try {
+                val legacy = NodeJson.legacyOutbound(bean)
+                if (legacy.isBlank()) false else {
+                    val root = parse(legacy)
+                    fields(bean).any { get(root, it.path) != null }
+                }
+            } catch (_: Exception) { false }
 
     fun applyTo(outbound: moe.matsuri.nb4a.SingBoxOptions.SingBoxOption, bean: AbstractBean, external: Boolean = false) {
         if (external) {
@@ -206,9 +225,7 @@ object ProtocolOptions {
         }
         val root = parse(bean.protocolOptionsJson)
         // Built-in DTO -> protocol extension -> existing explicit user override (serializer).
-        val values: Map<String, Any?> = com.google.gson.GsonBuilder()
-            .setObjectToNumberStrategy(com.google.gson.ToNumberPolicy.LONG_OR_DOUBLE).create().fromJson(effectiveOptions(bean, root),
-            object : com.google.gson.reflect.TypeToken<Map<String, Any?>>() {}.type)
+        val values: Map<String, Any?> = outboundGson.fromJson(effectiveOptions(bean, root), optionMapType)
         moe.matsuri.nb4a.utils.Util.mergeMap(outbound._hack_config_map, values)
     }
 }

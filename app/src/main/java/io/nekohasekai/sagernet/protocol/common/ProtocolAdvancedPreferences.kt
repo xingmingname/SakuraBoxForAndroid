@@ -75,6 +75,12 @@ internal class ProtocolAdvancedPreferences(
             "tls.handshake_timeout" to R.string.protocol_tls_handshake_timeout,
             "tls.max_version" to R.string.protocol_tls_max_version,
             "tls.min_version" to R.string.protocol_tls_min_version,
+            "tcp_fast_open" to R.string.protocol_tcp_fast_open,
+            "tcp_multi_path" to R.string.protocol_tcp_multi_path,
+            "disable_tcp_keep_alive" to R.string.protocol_disable_tcp_keep_alive,
+            "tcp_keep_alive" to R.string.protocol_tcp_keep_alive,
+            "tcp_keep_alive_interval" to R.string.protocol_tcp_keep_alive_interval,
+            "fallback_delay" to R.string.protocol_fallback_delay,
             "transport.idle_timeout" to R.string.protocol_transport_idle_timeout,
             "transport.method" to R.string.protocol_transport_method,
             "transport.permit_without_stream" to R.string.protocol_transport_permit_without_stream,
@@ -132,6 +138,8 @@ internal class ProtocolAdvancedPreferences(
         }
         for (field in fields) {
             if (!ProtocolOptions.editableField(current, field.path)) continue
+            if (field.path in setOf("tcp_keep_alive", "tcp_keep_alive_interval") &&
+                ProtocolOptions.get(root, "disable_tcp_keep_alive")?.let { it.isJsonPrimitive && it.asBoolean } == true) continue
             if (!ConnectionSecurity.showsAdvancedField(current, root, field.path)) continue
             val reality = current is StandardV2RayBean && ConnectionSecurity.mode(current, root) == ConnectionSecurity.Mode.REALITY || ProtocolOptions.get(root, "tls.reality.enabled")?.asBoolean == true
             if (field.path in setOf("tls.disable_sni", "tls.certificate_public_key_sha256") && reality) continue
@@ -158,12 +166,6 @@ internal class ProtocolAdvancedPreferences(
             } else {
                 EditTextPreference(context).apply {
                     isPersistent = false
-                    dialogMessage = context.getString(if (field.path == "tls.ech.config") R.string.protocol_static_ech_help else when (field.kind) {
-                        ProtocolOptions.Kind.DURATION -> R.string.protocol_duration_help
-                        ProtocolOptions.Kind.PINS -> R.string.protocol_pin_help
-                        ProtocolOptions.Kind.LIST -> R.string.protocol_list_help
-                        else -> R.string.protocol_default_help
-                    })
                     summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
                     setOnBindEditTextListener { input ->
                         input.inputType = when (field.kind) {

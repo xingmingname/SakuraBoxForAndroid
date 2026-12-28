@@ -47,30 +47,15 @@ class ConnectionMonitorClient(
                 reader?.cancel()
                 closePipe()
                 reader = scope.launch(Dispatchers.IO) {
-                    var session = 0L
-                    var lastAppsAt = -5000L
-                    var apps = emptyList<DashboardAppTraffic>()
                     fun status(): DashboardStatus? {
                         if (!dashboard) return null
                         return runCatching {
-                            val now = SystemClock.elapsedRealtime()
-                            val includeApps = now - lastAppsAt >= 5000L
-                            val bundle = service.getDashboardStatus(includeApps)
-                            val started = bundle.getLong("started")
-                            if (session != started) {
-                                session = started
-                                apps = emptyList()
-                                lastAppsAt = -5000L
-                            }
-                            val (bytes, freshApps) = decodeDashboardTraffic(bundle.getString("traffic"), includeApps)
-                            if (freshApps != null) {
-                                lastAppsAt = now
-                                apps = freshApps
-                            }
-                            DashboardStatus(bundle.getInt("state"), started, bundle.getBoolean("tun"),
+                            val bundle = service.getDashboardStatus(false)
+                            val bytes = decodeDashboardTraffic(bundle.getString("traffic"))
+                            DashboardStatus(bundle.getInt("state"), bundle.getLong("started"), bundle.getBoolean("tun"),
                                 bundle.getString("name").orEmpty(), bundle.getString("protocol").orEmpty(),
                                 bundle.getStringArrayList("hops").orEmpty(), bundle.getInt("hopCount"),
-                                SystemClock.elapsedRealtime(), bytes, apps)
+                                SystemClock.elapsedRealtime(), bytes)
                         }.getOrNull()
                     }
 

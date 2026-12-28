@@ -2,9 +2,6 @@ package io.nekohasekai.sagernet.ui.monitor
 
 import com.google.gson.JsonParser
 import io.nekohasekai.sagernet.bg.proto.TrafficTotals
-import java.util.ArrayDeque
-
-data class DashboardAppTraffic(val uid: Int, val packageName: String, val bytes: TrafficTotals)
 
 data class DashboardStatus(
     val state: Int,
@@ -16,10 +13,7 @@ data class DashboardStatus(
     val hopCount: Int,
     val sampledAt: Long,
     val bytes: TrafficTotals?,
-    val applications: List<DashboardAppTraffic>,
 )
-
-internal data class DashboardRate(val at: Long, val bytes: TrafficTotals)
 
 internal fun dashboardRate(now: TrafficTotals, before: TrafficTotals, elapsedMs: Long): TrafficTotals? {
     if (elapsedMs <= 0 || now.rx < before.rx || now.tx < before.tx) return null
@@ -27,48 +21,42 @@ internal fun dashboardRate(now: TrafficTotals, before: TrafficTotals, elapsedMs:
         ((now.tx - before.tx) * (1000.0 / elapsedMs)).toLong())
 }
 
-internal class DashboardSpeedHistory {
+/** The displayed rate needs just one baseline, scoped to a single VPN session. */
+internal class DashboardSpeed {
     private var started = 0L
-    private var previous: DashboardRate? = null
-    private val samples = ArrayDeque<DashboardRate>()
+    private var sampledAt = 0L
+    private var previous: TrafficTotals? = null
+    private var rate: TrafficTotals? = null
 
-    fun pause() { previous = null }
-
-    fun update(status: DashboardStatus?): TrafficTotals? {
-        val session = status?.started ?: 0L
-        if (session != started) {
-            started = session
-            previous = null
-            samples.clear()
-        }
-        val bytes = status?.bytes ?: run { previous = null; return null }
-        val sample = DashboardRate(status.sampledAt, bytes)
-        val old = previous
-        if (old != null && sample.at - old.at < 500L) return samples.peekLast()?.bytes
-        previous = sample
-        while (samples.isNotEmpty() &&
-            (samples.size >= 2001 || sample.at - samples.peekFirst().at > 30 * 60_000L)) {
-            samples.removeFirst()
-        }
-        if (old == null || sample.at - old.at > 4000) return null
-        val rate = dashboardRate(bytes, old.bytes, sample.at - old.at) ?: return null
-        samples.add(DashboardRate(sample.at, rate))
-        return rate
+    fun reset() {
+        previous = null
+        rate = null
     }
 
-    fun points(): List<DashboardRate> = samples.toList()
+    fun update(status: DashboardStatus?): TrafficTotals? {
+        if (status?.bytes == null) {
+            reset()
+            return null
+        }
+        val bytes = status.bytes
+        val baseline = previous?.takeIf { started == status.started }
+        val elapsed = status.sampledAt - sampledAt
+        // Binding and the first monitor frame can deliver the same sample twice.
+        if (baseline != null && elapsed in 0L until 500L) return rate
+        rate = if (baseline != null && elapsed in 500L..4000L) {
+            dashboardRate(bytes, baseline, elapsed)
+        } else null
+        started = status.started
+        sampledAt = status.sampledAt
+        previous = bytes
+        return rate
+    }
 }
 
-internal fun decodeDashboardTraffic(payload: String?, includeApps: Boolean): Pair<TrafficTotals?, List<DashboardAppTraffic>?> {
-    if (payload == null) return null to if (includeApps) emptyList() else null
+internal fun decodeDashboardTraffic(payload: String?): TrafficTotals? {
+    if (payload == null) return null
     val json = JsonParser.parseString(payload).asJsonObject
-    val bytes = TrafficTotals(json["rx"].asLong.coerceAtLeast(0), json["tx"].asLong.coerceAtLeast(0))
-    val apps = if (includeApps) json.getAsJsonArray("applications")?.take(256)?.map {
-        val app = it.asJsonObject
-        DashboardAppTraffic(app["uid"].asInt, app["package"].asString,
-            TrafficTotals(app["rx"].asLong.coerceAtLeast(0), app["tx"].asLong.coerceAtLeast(0)))
-    }.orEmpty() else null
-    return bytes to apps
+    return TrafficTotals(json["rx"].asLong.coerceAtLeast(0), json["tx"].asLong.coerceAtLeast(0))
 }
 
 internal data class DashboardConnection(

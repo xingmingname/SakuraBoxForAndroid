@@ -1,6 +1,7 @@
 package io.nekohasekai.sagernet.aidl;
 
 import io.nekohasekai.sagernet.aidl.ISagerNetServiceCallback;
+import io.nekohasekai.sagernet.aidl.IUrlTestCallback;
 
 import android.os.ParcelFileDescriptor;
 import android.os.Bundle;
@@ -12,7 +13,7 @@ interface ISagerNetService {
   void registerCallback(in ISagerNetServiceCallback cb, int id);
   oneway void unregisterCallback(in ISagerNetServiceCallback cb);
 
-  int urlTest();
+  oneway void urlTest(in IUrlTestCallback callback);
   boolean clearTraffic(in long[] profileIds);
 
   ParcelFileDescriptor openConnectionMonitor(String connectionId);

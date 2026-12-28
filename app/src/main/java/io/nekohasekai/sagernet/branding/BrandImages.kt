@@ -59,7 +59,7 @@ internal object BrandImages {
         }
     }
 
-    private fun orientJpeg(file: File, bitmap: Bitmap): Bitmap {
+    fun orientJpeg(file: File, bitmap: Bitmap): Bitmap {
         val orientation = try {
             ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         } catch (_: IOException) { ExifInterface.ORIENTATION_NORMAL }

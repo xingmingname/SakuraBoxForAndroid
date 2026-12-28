@@ -2,10 +2,6 @@
 <resources>
     <string name="protocol_advanced_options">协议高级选项</string>
     <string name="protocol_core_default">核心默认（省略）</string>
-    <string name="protocol_duration_help">留空遵循核心默认行为。请填写带单位的时长，例如 30s、500ms 或 1m30s。</string>
-    <string name="protocol_pin_help">每行填写一个 Base64 编码的公钥 SHA-256 值</string>
-    <string name="protocol_list_help">用换行或逗号分隔。留空则移除此覆盖值。</string>
-    <string name="protocol_default_help">留空则省略此覆盖值，保留原设置或核心默认行为。</string>
     <string name="protocol_option_invalid">%1$s 的值无效，请检查格式和范围。</string>
     <string name="protocol_option_invalid_json">出站覆盖内容不是 JSON 对象。请使用原有 JSON 编辑器修正；原始数据未被丢弃。</string>
     <string name="protocol_connect_timeout">连接超时</string>
@@ -61,7 +57,12 @@
     <string name="protocol_manual_override_priority">已有手工出站 JSON 覆盖的优先级高于此处参数。</string>
     <string name="protocol_hy2_fixed_alpn">HTTP/3 ALPN：h3（Hysteria2 固定值）</string>
     <string name="protocol_grpc_lite_supported">gRPC Lite 支持空闲和 Ping 超时；本构建不支持无活动流时的保活选项。</string>
-    <string name="protocol_static_ech_help">粘贴完整的 ECH CONFIGS PEM 并保留 BEGIN 和 END 行</string>
     <string name="chain_nesting_too_deep">链式代理嵌套超过 128 层。</string>
     <string name="protocol_tls_curves_standard_only">仅标准 Go TLS 支持自定义曲线。uTLS 和 REALITY 使用各自的握手配置；已保存的值会保留。</string>
+    <string name="protocol_tcp_fast_open">TCP Fast Open</string>
+    <string name="protocol_tcp_multi_path">多路径 TCP</string>
+    <string name="protocol_disable_tcp_keep_alive">禁用 TCP 保活</string>
+    <string name="protocol_tcp_keep_alive">TCP 保活时间</string>
+    <string name="protocol_tcp_keep_alive_interval">TCP 保活间隔</string>
+    <string name="protocol_fallback_delay">回退延迟</string>
 </resources>

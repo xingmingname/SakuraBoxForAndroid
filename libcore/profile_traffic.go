@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/sagernet/sing-box/option"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -215,4 +218,25 @@ func (b *BoxInstance) urlTestClient() *http.Client {
 		return bufio.NewInt64CounterConn(conn, []*atomic.Int64{&counter.rx}, []*atomic.Int64{&counter.tx}), nil
 	}
 	return client
+}
+
+func (b *BoxInstance) SetV2rayStats(outbounds string) {
+	b.access.Lock()
+	defer b.access.Unlock()
+	if b.v2api != nil {
+		log.Println("duplicate call of SetV2rayStats")
+		return
+	}
+	b.v2api = boxapi.NewSbV2rayServer(option.V2RayStatsServiceOptions{
+		Enabled:   true,
+		Outbounds: strings.Split(outbounds, "\n"),
+	})
+	b.Box.Router().AppendTracker(b.v2api.StatsService())
+}
+
+func (b *BoxInstance) QueryStats(tag, direct string) int64 {
+	if b.v2api == nil {
+		return 0
+	}
+	return b.v2api.QueryStats(fmt.Sprintf("outbound>>>%s>>>traffic>>>%s", tag, direct))
 }

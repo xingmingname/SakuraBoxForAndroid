@@ -5,6 +5,7 @@ import io.nekohasekai.sagernet.fmt.ProtocolOptions.Kind
 import io.nekohasekai.sagernet.fmt.http.HttpBean
 import io.nekohasekai.sagernet.fmt.hysteria.HysteriaBean
 import io.nekohasekai.sagernet.fmt.shadowsocks.ShadowsocksBean
+import io.nekohasekai.sagernet.fmt.snell.SnellBean
 import io.nekohasekai.sagernet.fmt.socks.SOCKSBean
 import io.nekohasekai.sagernet.fmt.ssh.SSHBean
 import io.nekohasekai.sagernet.fmt.trojan.TrojanBean
@@ -32,6 +33,7 @@ internal object ProtocolOptionFields {
         is VMessBean -> if (bean.isVLESS) "vless" else "vmess"
         is HysteriaBean -> if (bean.protocolVersion == 2) "hysteria2" else if (bean.protocol == HysteriaBean.PROTOCOL_UDP) "hysteria" else null
         is TuicBean -> if (bean.protocolVersion == 5) "tuic" else null
+        is SnellBean -> "snell"
         is SOCKSBean -> "socks"
         is ShadowsocksBean -> "shadowsocks" // Its supported SIP003 plugins are handled by the native SS builder.
         is SSHBean -> "ssh"
@@ -56,6 +58,11 @@ internal object ProtocolOptionFields {
         if (p == "sudoku" || p == "nakis") return emptyList()
         val result = mutableListOf(duration("connect_timeout"))
         when (p) {
+            // Snell dials TCP even when carrying datagrams. Socket reuse and Snell reuse differ.
+            "snell" -> result += listOf(
+                bool("tcp_fast_open"), bool("tcp_multi_path"), bool("disable_tcp_keep_alive"),
+                duration("tcp_keep_alive"), duration("tcp_keep_alive_interval"), duration("fallback_delay"),
+            )
             "anytls" -> result += listOf(duration("idle_session_check_interval"), duration("idle_session_timeout"),
                 integer("min_idle_session"), Field("client_metadata", Kind.TEXT))
             "vmess" -> result += listOf(bool("global_padding"), bool("authenticated_length"))

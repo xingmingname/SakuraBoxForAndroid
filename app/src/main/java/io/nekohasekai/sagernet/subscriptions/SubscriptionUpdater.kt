@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit
 object SubscriptionUpdater {
 
     private const val WORK_NAME = "SubscriptionUpdater"
+    private const val NOTIFICATION_ID = 2
 
     suspend fun reconfigureUpdater() {
         RemoteWorkManager.getInstance(app).cancelUniqueWork(WORK_NAME)
@@ -69,27 +70,23 @@ object SubscriptionUpdater {
                 subscriptions = subscriptions.filter { !it.subscription!!.updateWhenConnectedOnly }
             }
 
-            if (subscriptions.isNotEmpty()) for (profile in subscriptions) {
-                val subscription = profile.subscription!!
+            try {
+                for (group in subscriptions) {
+                    val subscription = checkNotNull(group.subscription)
+                    val ageSeconds = System.currentTimeMillis() / 1000L - subscription.lastUpdated.toLong()
+                    if (ageSeconds < subscription.autoUpdateDelay.toLong() * 60L) continue
 
-                if ((System.currentTimeMillis() / 1000L - subscription.lastUpdated.toLong()) < subscription.autoUpdateDelay.toLong() * 60L) {
-                    Logs.d("work: not updating " + profile.displayName())
-                    continue
-                }
-                Logs.d("work: updating " + profile.displayName())
-
-                notification.setContentText(
-                    applicationContext.getString(
-                        R.string.subscription_update_message, profile.displayName()
+                    notification.setContentText(
+                        applicationContext.getString(R.string.subscription_update_message, group.displayName())
                     )
-                )
-                BrandThemeManager.appearance(applicationContext).applyNotificationIcon(applicationContext, notification)
-                nm.notify(2, notification.build())
+                    BrandThemeManager.appearance(applicationContext).applyNotificationIcon(applicationContext, notification)
+                    nm.notify(NOTIFICATION_ID, notification.build())
 
-                GroupUpdater.executeUpdate(profile, false)
+                    GroupUpdater.executeUpdate(group, false)
+                }
+            } finally {
+                nm.cancel(NOTIFICATION_ID)
             }
-
-            nm.cancel(2)
 
             return Result.success()
         }

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appearance_title">外观与主题</string>
+    <string name="appearance_light">浅色主题</string>
+    <string name="appearance_dark">深色主题</string>
+    <string name="appearance_follow_system">跟随系统深浅模式</string>
+    <string name="appearance_day_theme">日间主题</string>
+    <string name="appearance_night_theme">夜间主题</string>
+    <string name="appearance_assignment">%1$s · %2$s</string>
+    <string name="appearance_current_theme">当前主题</string>
+    <string name="appearance_actions">%1$s的选项</string>
+    <string name="appearance_launcher_icon">桌面图标</string>
+    <string name="launcher_icon_failure">无法切换桌面图标，请重试。</string>
+    <string name="appearance_create">新建主题</string>
+    <string name="appearance_editor">编辑外观</string>
+    <string name="appearance_name">主题名称</string>
+    <string name="appearance_dark_base">使用深色基础配色</string>
+    <string name="appearance_accent">强调色（可选，#RRGGBB）</string>
+    <string name="appearance_shade">背景遮罩</string>
+    <string name="appearance_blur">背景模糊</string>
+    <string name="appearance_opacity">界面表面不透明度</string>
+    <string name="appearance_pick_background">选择背景图片</string>
+    <string name="appearance_remove_background">移除背景图片</string>
+    <string name="appearance_apply">应用</string>
+    <string name="appearance_edit">编辑</string>
+    <string name="appearance_copy">复制</string>
+    <string name="appearance_copy_name">%1$s 副本</string>
+    <string name="appearance_rename">重命名</string>
+    <string name="appearance_delete">删除</string>
+    <string name="appearance_delete_confirm">删除主题「%1$s」？</string>
+    <string name="appearance_import">导入主题</string>
+    <string name="appearance_export">导出主题</string>
+    <string name="appearance_save">保存主题</string>
+    <string name="appearance_load_failed">无法加载外观主题。</string>
+    <string name="appearance_save_failed">无法保存外观主题。</string>
+    <string name="appearance_import_failed">无法导入此主题包。</string>
+    <string name="appearance_export_failed">无法导出此主题包。</string>
+    <string name="appearance_image_failed">无法加载此图片。</string>
+    <string name="appearance_document_unavailable">没有可用的文件选择器。</string>
+    <string name="appearance_name_required">请输入主题名称。</string>
+    <string name="appearance_invalid_accent">请使用 #RRGGBB 颜色格式。</string>
+    <string name="appearance_neko">NekoBox 经典</string>
+    <string name="appearance_starter">自定义主题 %1$d</string>
+    <string name="appearance_reset">恢复默认外观</string>
+    <string name="appearance_launcher_pending">外观已保存，桌面图标切换失败，下次启动时会重试。</string>
+</resources>

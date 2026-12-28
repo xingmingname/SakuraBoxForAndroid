@@ -6,16 +6,10 @@ import (
 	"fmt"
 	"io"
 	"libcore/device"
-	"log"
-	"runtime"
-	"runtime/debug"
-	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode"
 
 	"github.com/matsuridayo/libneko/protect_server"
-	"github.com/matsuridayo/libneko/speedtest"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/certificate"
 	"github.com/sagernet/sing-box/boxapi"
@@ -24,7 +18,6 @@ import (
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
-	"github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/pause"
@@ -36,65 +29,6 @@ func init() {
 
 var mainInstance atomic.Pointer[BoxInstance]
 var mainAccess sync.Mutex
-
-const (
-	sudokuFeature = "with_sudoku"
-	nakisFeature  = "with_nakis"
-)
-
-func versionFeatures(buildTags string) string {
-	features := strings.FieldsFunc(buildTags, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
-	count := 0
-	for _, feature := range features {
-		if feature != sudokuFeature && feature != nakisFeature {
-			features[count] = feature
-			count++
-		}
-	}
-	features = append(features[:count], sudokuFeature, nakisFeature)
-	return strings.Join(features, ",")
-}
-
-func VersionBox() string {
-	var tags string
-	if info, loaded := debug.ReadBuildInfo(); loaded {
-		for _, setting := range info.Settings {
-			if setting.Key == "-tags" {
-				tags = setting.Value
-				break
-			}
-		}
-	}
-	return strings.Join([]string{
-		"sing-box: " + constant.Version,
-		runtime.Version() + "@" + runtime.GOOS + "/" + runtime.GOARCH,
-		versionFeatures(tags),
-	}, "\n")
-}
-
-func ResetAllConnections(system bool) {
-	if system {
-		if instance := mainInstance.Load(); instance != nil {
-			instance.resetNetwork()
-		}
-	} else {
-		log.Println("TODO: Reset user connections")
-	}
-}
-
-// Serialize the core's full reset with Start/Close. In particular, a main
-// instance can be published before Start, and a queued callback can outlive it.
-func (b *BoxInstance) resetNetwork() {
-	b.access.Lock()
-	defer b.access.Unlock()
-	if b.state != 1 || !b.started || b.Box == nil || b.ctx == nil || b.ctx.Err() != nil {
-		return
-	}
-	// The locked core closes its ConnectionManager, notifies protocol/inbound/
-	// endpoint listeners, then resets router caches. Do not close trackers again.
-	b.Box.Network().ResetNetwork(b.ctx)
-	log.Println("Reset sing-box connections and network state done")
-}
 
 type BoxInstance struct {
 	access sync.Mutex
@@ -114,7 +48,7 @@ type BoxInstance struct {
 
 func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *BoxInstance, err error) {
 	defer device.DeferPanicToError("NewSingBoxInstance", func(err_ error) { err = err_ })
-	return newSingBoxInstance(config, localTransport, boxPlatformInterfaceInstance)
+	return newSingBoxInstance(config, localTransport, &boxPlatformInterfaceWrapper{interfaceMonitor: new(platformInterfaceMonitor)})
 }
 
 func newSingBoxInstance(config string, localTransport LocalDNSTransport, platform adapter.PlatformInterface) (b *BoxInstance, err error) {
@@ -231,19 +165,6 @@ func (b *BoxInstance) Close() (err error) {
 	return nil
 }
 
-func (b *BoxInstance) Sleep() {
-	if b.pauseManager != nil {
-		b.pauseManager.DevicePause()
-	}
-	// _ = b.Box.Router().ResetNetwork()
-}
-
-func (b *BoxInstance) Wake() {
-	if b.pauseManager != nil {
-		b.pauseManager.DeviceWake()
-	}
-}
-
 func (b *BoxInstance) SetAsMain() {
 	b.access.Lock()
 	defer b.access.Unlock()
@@ -254,27 +175,6 @@ func (b *BoxInstance) SetAsMain() {
 	defer mainAccess.Unlock()
 	mainInstance.Store(b)
 	goServeProtect(true)
-}
-
-func (b *BoxInstance) SetV2rayStats(outbounds string) {
-	b.access.Lock()
-	defer b.access.Unlock()
-	if b.v2api != nil {
-		log.Println("duplicate call of SetV2rayStats")
-		return
-	}
-	b.v2api = boxapi.NewSbV2rayServer(option.V2RayStatsServiceOptions{
-		Enabled:   true,
-		Outbounds: strings.Split(outbounds, "\n"),
-	})
-	b.Box.Router().AppendTracker(b.v2api.StatsService())
-}
-
-func (b *BoxInstance) QueryStats(tag, direct string) int64 {
-	if b.v2api == nil {
-		return 0
-	}
-	return b.v2api.QueryStats(fmt.Sprintf("outbound>>>%s>>>traffic>>>%s", tag, direct))
 }
 
 func (b *BoxInstance) DashboardSelectedOutbound() string {
@@ -289,21 +189,6 @@ func (b *BoxInstance) SelectOutbound(tag string) bool {
 		return b.selector.SelectOutbound(tag)
 	}
 	return false
-}
-
-func UrlTest(i *BoxInstance, link string, timeout int32) (latency int32, err error) {
-	defer device.DeferPanicToError("box.UrlTest", func(err_ error) { err = err_ })
-	// test i
-	if i != nil {
-		return speedtest.UrlTest(i.urlTestClient(), link, timeout, speedtest.UrlTestStandard_RTT)
-	}
-	// test direct
-	instance := mainInstance.Load()
-	if instance == nil {
-		return speedtest.UrlTest(boxapi.CreateProxyHttpClient(nil, nil), link, timeout, speedtest.UrlTestStandard_RTT)
-	}
-	// test mainInstance
-	return speedtest.UrlTest(instance.urlTestClient(), link, timeout, speedtest.UrlTestStandard_RTT)
 }
 
 var protectCloser io.Closer

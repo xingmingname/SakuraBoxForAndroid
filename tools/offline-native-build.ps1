@@ -1,8 +1,10 @@
-param([string]$GoRoot, [string]$RunDirectory, [string]$OutputName = 'libcore-sing-box-1.14.3-sakura-with_nakis.aar', [string]$SharedCache, [string]$JavaHome=$env:JAVA_HOME, [string]$AndroidHome=$env:ANDROID_HOME, [string]$ModuleCache=$env:GOMODCACHE,[switch]$ColdCache)
+param([string]$GoRoot, [string]$RunDirectory, [string]$OutputName = 'libcore-sing-box-1.14.3-sakura-with_nakis.aar', [string]$SharedCache, [string]$JavaHome=$env:JAVA_HOME, [string]$AndroidHome=$env:ANDROID_HOME, [string]$ModuleCache=$env:GOMODCACHE,[switch]$ColdCache,
+    [ValidatePattern('^android(?:/(?:arm|arm64|386|amd64))?(?:,android/(?:arm|arm64|386|amd64))*$')][string]$Target='android',
+    [switch]$KeepGoWork)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'build-cache.ps1')
-if (!$GoRoot) { $GoRoot=Join-Path $root '.local-builds\toolchains\go1.26.9' }
+if (!$GoRoot) { $GoRoot=Join-Path $root '.local-builds\toolchains\go1.26.11' }
 $env:GOTOOLCHAIN='local'
 if (!$ModuleCache) {
     # Resolve the existing download cache before isolating GOPATH for gomobile.
@@ -25,6 +27,11 @@ function Get-NativeSourceManifest {
 $sourceManifest=Get-NativeSourceManifest
 $env:GOROOT=$GoRoot; $env:GOTOOLCHAIN='local';$env:GOPROXY='off';$env:GOSUMDB='off';$env:GOFLAGS='-mod=readonly'
 $env:GOPATH=Join-Path $RunDirectory 'gopath';$env:GOMODCACHE=$ModuleCache;$env:GOCACHE=$goCache;$env:CGO_ENABLED='1'
+$compileTemp = Join-Path $RunDirectory 'compile-temp'
+New-Item -ItemType Directory -Force -Path $compileTemp | Out-Null
+$env:GOTMPDIR = $compileTemp
+$env:TEMP = $compileTemp
+$env:TMP = $compileTemp
 Write-SakuraBuildRetention -RunDirectory $RunDirectory -Kind native -Caches @{gocache=$env:GOCACHE;gomodcache=$env:GOMODCACHE;gomobile=(Join-Path $RunDirectory 'mobile-cache')}
 New-Item -ItemType Directory -Force -Path (Join-Path $env:GOPATH 'pkg\gomobile') | Out-Null
 if (!$JavaHome) {throw 'Set JAVA_HOME or -JavaHome to a JDK 21 directory'}; $env:JAVA_HOME=$JavaHome
@@ -46,7 +53,11 @@ $env:GOBIND="$toolDirectory\gobind-launcher.exe"
 $env:CGO_LDFLAGS='-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384'
 Push-Location (Join-Path $root 'libcore')
 try {
-    & "$toolDirectory\gomobile-matsuri.exe" bind -v -androidapi 21 -cache "$RunDirectory\mobile-cache" -o $aar -trimpath '-ldflags=-s -w -extldflags=-Wl,-z,max-page-size=16384' '-tags=with_conntrack,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api' . 2>&1 | Tee-Object -FilePath (Join-Path $RunDirectory ($OutputName + '.build.txt'))
+    $bindOptions = @('bind', '-v', "-target=$Target", '-androidapi', '21', '-cache', "$RunDirectory\mobile-cache", '-o', $aar, '-trimpath',
+        '-ldflags=-s -w -extldflags=-Wl,-z,max-page-size=16384', '-tags=with_conntrack,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api')
+    # Keep the Go work directory only when inspecting delayed process exit on Windows.
+    if ($KeepGoWork) { $bindOptions += '-work' }
+    & "$toolDirectory\gomobile-matsuri.exe" @bindOptions . 2>&1 | Tee-Object -FilePath (Join-Path $RunDirectory ($OutputName + '.build.txt'))
     if ($LASTEXITCODE -ne 0) {throw "Offline native build failed ($LASTEXITCODE)"}
 } finally {Pop-Location}
 if ((Get-NativeSourceManifest) -ne $sourceManifest) { throw 'Native sources changed during compilation. Preserve this AAR and rebuild with a new output name.' }

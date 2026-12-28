@@ -38,6 +38,7 @@ internal fun mapClashProxy(proxy: Map<String, Any?>): AbstractBean? =
         }
 
         "ss" -> mapShadowsocks(proxy)
+        "snell" -> mapClashSnell(proxy)
         "vmess", "vless", "trojan" -> mapV2Ray(proxy, type)
         "anytls" -> mapAnyTLS(proxy)
         "hysteria" -> mapHysteria(proxy)

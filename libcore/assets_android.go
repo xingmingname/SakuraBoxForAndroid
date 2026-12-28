@@ -19,7 +19,7 @@ func extractAssets() {
 	extract := func(name string) {
 		err := extractAssetName(name, useOfficialAssets)
 		if err != nil {
-			log.Println("Extract", geoipDat, "failed:", err)
+			log.Println("Extract", name, "failed:", err)
 		}
 	}
 
@@ -63,7 +63,16 @@ func extractAssetName(name string, useOfficialAssets bool) error {
 	loadAssetVersion := func() error {
 		av, err := asset.Open(apkPrefix + version)
 		if err != nil {
-			return fmt.Errorf("open version in assets: %v", err)
+			if replaceable {
+				// The Android asset wrapper does not distinguish missing files.
+				// A wholly omitted Geo pair is optional; a lone archive is not.
+				archive, archiveErr := asset.Open(apkPrefix + name + ".xz")
+				if archiveErr != nil {
+					return nil
+				}
+				archive.Close()
+			}
+			return fmt.Errorf("open version in assets: %w", err)
 		}
 		b, err := io.ReadAll(av)
 		av.Close()
@@ -71,10 +80,16 @@ func extractAssetName(name string, useOfficialAssets bool) error {
 			return fmt.Errorf("read internal version: %v", err)
 		}
 		assetVersion = string(b)
+		if assetVersion == "" {
+			return fmt.Errorf("empty bundled asset version")
+		}
 		return nil
 	}
 	if err := loadAssetVersion(); err != nil {
 		return err
+	}
+	if assetVersion == "" {
+		return nil
 	}
 
 	var doExtract bool
@@ -88,7 +103,6 @@ func extractAssetName(name string, useOfficialAssets bool) error {
 		if err != nil {
 			// versionFileMissing
 			doExtract = true
-			_ = os.RemoveAll(version)
 		} else {
 			localVersion = string(b)
 			if localVersion == "Custom" {
@@ -112,16 +126,21 @@ func extractAssetName(name string, useOfficialAssets bool) error {
 	}
 
 	extractXz := func(f asset.File) error {
-		tmpXzName := dstName + ".xz"
-		err := extractAsset(f, tmpXzName)
-		if err == nil {
-			err = Unxz(tmpXzName, dstName)
-			os.Remove(tmpXzName)
-		}
+		staging, err := os.MkdirTemp(filepath.Dir(dstName), ".sakurabox-geo-")
 		if err != nil {
-			return fmt.Errorf("extract xz: %v", err)
+			f.Close()
+			return err
 		}
-		return nil
+		defer os.RemoveAll(staging)
+		archive := filepath.Join(staging, name+".xz")
+		if err := extractAsset(f, archive); err != nil {
+			return err
+		}
+		database := filepath.Join(staging, name)
+		if err := Unxz(archive, database); err != nil {
+			return fmt.Errorf("extract xz: %w", err)
+		}
+		return os.Rename(database, dstName)
 	}
 
 	extracZip := func(f asset.File, outDir string) error {
@@ -137,11 +156,26 @@ func extractAssetName(name string, useOfficialAssets bool) error {
 		return nil
 	}
 
-	if f, err := asset.Open(apkPrefix + name + ".xz"); err == nil {
-		extractXz(f)
-	} else if f, err := asset.Open("yacd.zip"); err == nil {
-		os.RemoveAll(dstName)
-		extracZip(f, internalAssetsPath)
+	if replaceable {
+		f, err := asset.Open(apkPrefix + name + ".xz")
+		if err != nil {
+			return fmt.Errorf("open bundled database: %w", err)
+		}
+		if err = extractXz(f); err != nil {
+			return err
+		}
+	} else {
+		f, err := asset.Open("yacd.zip")
+		if err != nil {
+			return fmt.Errorf("open bundled dashboard: %w", err)
+		}
+		if err = os.RemoveAll(dstName); err != nil {
+			f.Close()
+			return err
+		}
+		if err = extracZip(f, internalAssetsPath); err != nil {
+			return err
+		}
 		m, err := filepath.Glob(internalAssetsPath + "/Yacd-*")
 		if err != nil {
 			return fmt.Errorf("glob Yacd: %v", err)
@@ -154,7 +188,7 @@ func extractAssetName(name string, useOfficialAssets bool) error {
 			return fmt.Errorf("rename Yacd: %v", err)
 		}
 
-	} // TODO normal file
+	}
 
 	o, err := os.Create(dir + version)
 	if err != nil {

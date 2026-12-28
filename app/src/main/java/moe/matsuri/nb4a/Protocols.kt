@@ -11,32 +11,17 @@ import moe.matsuri.nb4a.proxy.config.ConfigBean
 // Settings for all protocols, built-in or plugin
 object Protocols {
 
-    // Deduplication
-
-    class Deduplication(
-        val bean: AbstractBean, val type: String
+    // Raw configs are compared by payload. Keep the address and port separate for ordinary nodes.
+    data class Deduplication private constructor(
+        private val addressOrConfig: String?,
+        private val port: Int?,
+        private val protocol: String?,
     ) {
-
-        fun hash(): String {
-            if (bean is ConfigBean) {
-                return bean.config
-            }
-            return bean.serverAddress + bean.serverPort + type
-        }
-
-        override fun hashCode(): Int {
-            return hash().toByteArray().contentHashCode()
-        }
-
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (javaClass != other?.javaClass) return false
-
-            other as Deduplication
-
-            return hash() == other.hash()
-        }
-
+        constructor(bean: AbstractBean, type: String) : this(
+            if (bean is ConfigBean) bean.config else bean.serverAddress,
+            if (bean is ConfigBean) null else bean.serverPort,
+            if (bean is ConfigBean) null else type,
+        )
     }
 
     // Display

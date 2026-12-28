@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="brand_theme_menu">Theme</string>
     <string name="brand_neko" translatable="false">NekoBox</string>
-    <string name="brand_neko_long" translatable="false">NekoBox for Android</string>
-    <string name="brand_theme_sakura">Default theme</string>
-    <string name="brand_theme_neko">Classic theme</string>
-    <string name="brand_theme_card_description">%1$s, %2$s</string>
     <string name="brand_theme_failure">Could not switch the brand theme.</string>
     <string name="brand_custom">Custom theme</string>
     <string name="brand_custom_theme_name">Theme name</string>

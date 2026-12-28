@@ -17,6 +17,8 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import go.Seq
+import io.nekohasekai.sagernet.appearance.AppearanceStore
+import io.nekohasekai.sagernet.appearance.AppearanceThemeManager
 import io.nekohasekai.sagernet.bg.SagerConnection
 import io.nekohasekai.sagernet.bg.VpnNotificationChannel
 import io.nekohasekai.sagernet.database.DataStore
@@ -80,11 +82,13 @@ class SagerNet : Application(),
         }
 
         if (isMainProcess) {
+            AppearanceStore.migrateLegacyAccent(this)
             Theme.apply(this)
             Theme.applyNightTheme()
+            AppearanceThemeManager.syncVisuals()
             runOnDefaultDispatcher {
                 DefaultNetworkListener.start(this) {
-                    underlyingNetwork = it
+                    underlyingNetwork = it?.network
                 }
 
                 updateNotificationChannels()
@@ -106,6 +110,7 @@ class SagerNet : Application(),
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (isMainProcess) AppearanceThemeManager.refresh()
         updateNotificationChannels()
     }
 
@@ -200,7 +205,7 @@ class SagerNet : Application(),
         fun stopService() =
             application.sendBroadcast(Intent(Action.CLOSE).setPackage(application.packageName))
 
-        var underlyingNetwork: Network? = null
+        @Volatile var underlyingNetwork: Network? = null
 
         var appVersionNameForDisplay = {
             var n = BuildConfig.VERSION_NAME

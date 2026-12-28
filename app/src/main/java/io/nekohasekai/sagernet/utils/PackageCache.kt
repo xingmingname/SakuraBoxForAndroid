@@ -18,8 +18,13 @@ object PackageCache {
     lateinit var installedPackages: Map<String, PackageInfo>
     lateinit var installedPluginPackages: Map<String, PackageInfo>
     lateinit var installedApps: Map<String, ApplicationInfo>
-    lateinit var packageMap: Map<String, Int>
-    val uidMap = HashMap<Int, HashSet<String>>()
+    private data class PackageUidIndex(
+        val uidByName: Map<String, Int>,
+        val namesByUid: Map<Int, Set<String>>,
+    )
+
+    @Volatile private var packageUidIndex: PackageUidIndex? = null
+
     val loaded = Mutex(true)
     var registerd = AtomicBoolean(false)
 
@@ -56,19 +61,23 @@ object PackageCache {
 
         val installed = app.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
         installedApps = installed.associateBy { it.packageName }
-        packageMap = installed.associate { it.packageName to it.uid }
-        uidMap.clear()
+        val namesByUid = HashMap<Int, MutableSet<String>>()
         for (info in installed) {
-            val uid = info.uid
-            uidMap.getOrPut(uid) { HashSet() }.add(info.packageName)
+            namesByUid.getOrPut(info.uid) { HashSet() }.add(info.packageName)
         }
+        packageUidIndex = PackageUidIndex(installed.associate { it.packageName to it.uid }, namesByUid)
     }
 
-    operator fun get(uid: Int) = uidMap[uid]
-    operator fun get(packageName: String) = packageMap[packageName]
+    operator fun get(uid: Int) = packageUidIndex?.namesByUid?.get(uid)
+    operator fun get(packageName: String) = packageUidIndex?.uidByName?.get(packageName)
+
+    fun installedPackageUids(): Map<String, Int> {
+        awaitLoadSync()
+        return packageUidIndex?.uidByName.orEmpty()
+    }
 
     fun awaitLoadSync() {
-        if (::packageMap.isInitialized) {
+        if (packageUidIndex != null) {
             return
         }
         if (!registerd.get()) {

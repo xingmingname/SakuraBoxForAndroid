@@ -1,193 +1,79 @@
 package io.nekohasekai.sagernet.group
 
-import io.nekohasekai.sagernet.*
+import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.GroupManager
 import io.nekohasekai.sagernet.database.ProxyGroup
-import io.nekohasekai.sagernet.database.SubscriptionBean
-import io.nekohasekai.sagernet.fmt.AbstractBean
-import io.nekohasekai.sagernet.fmt.ProtocolOptions
-import io.nekohasekai.sagernet.fmt.tuic.TuicBean
-import moe.matsuri.nb4a.proxy.anytls.AnyTLSBean
-import io.nekohasekai.sagernet.fmt.http.HttpBean
-import io.nekohasekai.sagernet.fmt.hysteria.HysteriaBean
-import io.nekohasekai.sagernet.fmt.naive.NaiveBean
-import io.nekohasekai.sagernet.fmt.trojan.TrojanBean
-import io.nekohasekai.sagernet.fmt.trojan_go.TrojanGoBean
-import io.nekohasekai.sagernet.fmt.v2ray.StandardV2RayBean
-import io.nekohasekai.sagernet.fmt.v2ray.isTLS
-import io.nekohasekai.sagernet.ktx.*
-import kotlinx.coroutines.*
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.util.*
+import io.nekohasekai.sagernet.ktx.Logs
+import io.nekohasekai.sagernet.ktx.app
+import io.nekohasekai.sagernet.ktx.readableMessage
+import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
-@Suppress("EXPERIMENTAL_API_USAGE")
-abstract class GroupUpdater {
+object GroupUpdater {
 
-    abstract suspend fun doUpdate(
-        proxyGroup: ProxyGroup,
-        subscription: SubscriptionBean,
-        userInterface: GroupManager.Interface?,
-        byUser: Boolean
-    )
-
-    data class Progress(
-        var max: Int
-    ) {
-        var progress by AtomicInteger()
+    class Progress(val max: Int) {
+        private val completed = AtomicInteger()
+        val progress get() = completed.get()
+        internal fun advance() { completed.incrementAndGet() }
     }
 
-    protected suspend fun forceResolve(
-        profiles: List<AbstractBean>, groupId: Long?
-    ) {
-        val ipv6Mode = DataStore.ipv6Mode
-        val lookupPool = newFixedThreadPoolContext(5, "DNS Lookup")
-        val lookupJobs = mutableListOf<Job>()
-        val progress = Progress(profiles.size)
-        if (groupId != null) {
-            GroupUpdater.progress[groupId] = progress
-            GroupManager.postReload(groupId)
-        }
-        val ipv6First = ipv6Mode >= IPv6Mode.PREFER
+    val updating = Collections.synchronizedSet<Long>(mutableSetOf())
+    val progress = Collections.synchronizedMap<Long, Progress>(mutableMapOf())
 
-        for (profile in profiles) {
-            when (profile) {
-                // SNI rewrite unsupported
-                is NaiveBean -> continue
+    fun startUpdate(proxyGroup: ProxyGroup, byUser: Boolean) {
+        runOnDefaultDispatcher {
+            executeUpdate(proxyGroup, byUser)
+        }
+    }
+
+    suspend fun executeUpdate(proxyGroup: ProxyGroup, byUser: Boolean): Boolean {
+        return coroutineScope {
+            if (!updating.add(proxyGroup.id)) return@coroutineScope false
+            var ownsUpdate = true
+            suspend fun finish(group: ProxyGroup) {
+                if (!ownsUpdate) return
+                ownsUpdate = false
+                progress.remove(group.id)
+                updating.remove(group.id)
+                GroupManager.postUpdate(group)
             }
 
-            if (profile.serverAddress.isIpAddress()) continue
-
-            lookupJobs.add(GlobalScope.launch(lookupPool) {
-                try {
-                    val results = if (
-                        SagerNet.underlyingNetwork != null &&
-                        DataStore.enableFakeDns &&
-                        DataStore.serviceState.started &&
-                        DataStore.serviceMode == Key.MODE_VPN
-                    ) {
-                        // FakeDNS
-                        SagerNet.underlyingNetwork!!
-                            .getAllByName(profile.serverAddress)
-                            .filterNotNull()
-                    } else {
-                        // System DNS is enough (when VPN connected, it uses v2ray-core)
-                        InetAddress.getAllByName(profile.serverAddress).filterNotNull()
-                    }
-                    if (results.isEmpty()) error("empty response")
-                    rewriteAddress(profile, results, ipv6First)
-                } catch (e: Exception) {
-                    Logs.d("Lookup ${profile.serverAddress} failed: ${e.readableMessage}", e)
-                }
-                if (groupId != null) {
-                    progress.progress++
-                    GroupManager.postReload(groupId)
-                }
-            })
-        }
-
-        lookupJobs.joinAll()
-        lookupPool.close()
-    }
-
-    protected fun rewriteAddress(
-        bean: AbstractBean, addresses: List<InetAddress>, ipv6First: Boolean
-    ) {
-        val address = addresses.sortedBy { (it is Inet4Address) xor ipv6First }[0].hostAddress
-
-        with(bean) {
-            when (this) {
-                is io.nekohasekai.sagernet.fmt.sudoku.SudokuBean ->
-                    io.nekohasekai.sagernet.fmt.sudoku.SudokuOptions.retainHostBeforeAddressRewrite(this)
-                is HttpBean -> {
-                    if (isTLS() && sni.isBlank()) sni = bean.serverAddress
-                }
-                is StandardV2RayBean -> {
-                    when (security) {
-                        "tls" -> if (sni.isBlank()) sni = bean.serverAddress
-                    }
-                }
-                is TrojanBean -> {
-                    if (sni.isBlank()) sni = bean.serverAddress
-                }
-                is TrojanGoBean -> {
-                    if (sni.isBlank()) sni = bean.serverAddress
-                }
-                is HysteriaBean -> {
-                    if (sni.isBlank()) sni = bean.serverAddress
-                }
-                is AnyTLSBean -> preserveResolvedSni(this, sni) { sni = it }
-                is TuicBean -> preserveResolvedSni(this, sni) { sni = it }
-            }
-
-            bean.serverAddress = address
-        }
-    }
-
-    private fun preserveResolvedSni(bean: AbstractBean, sni: String, setSni: (String) -> Unit) {
-        if (bean.serverAddress.isIpAddress()) return
-        try {
-            val stored = ProtocolOptions.parse(bean.protocolOptionsJson)
-            val tls = ProtocolOptions.effectiveOptions(bean, stored).getAsJsonObject("tls")
-            if ((tls?.get("server_name")?.asString ?: sni).isNotBlank()) return
-            if (stored.getAsJsonObject("tls")?.has("server_name") == true) {
-                stored.getAsJsonObject("tls").addProperty("server_name", bean.serverAddress)
-                bean.protocolOptionsJson = stored.toString()
-            } else setSni(bean.serverAddress)
-        } catch (_: Exception) {
-            throw IllegalArgumentException("Cannot preserve SNI: invalid TLS advanced options")
-        }
-    }
-
-    companion object {
-
-        val updating = Collections.synchronizedSet<Long>(mutableSetOf())
-        val progress = Collections.synchronizedMap<Long, Progress>(mutableMapOf())
-
-        fun startUpdate(proxyGroup: ProxyGroup, byUser: Boolean) {
-            runOnDefaultDispatcher {
-                executeUpdate(proxyGroup, byUser)
-            }
-        }
-
-        suspend fun executeUpdate(proxyGroup: ProxyGroup, byUser: Boolean): Boolean {
-            return coroutineScope {
-                if (!updating.add(proxyGroup.id)) cancel()
+            val userInterface = GroupManager.userInterface
+            try {
                 GroupManager.postReload(proxyGroup.id)
-
-                val subscription = proxyGroup.subscription!!
+                val subscription = checkNotNull(proxyGroup.subscription)
                 val connected = DataStore.serviceState.connected
-                val userInterface = GroupManager.userInterface
-
-                if (byUser && (subscription.link?.startsWith("http://") == true || subscription.updateWhenConnectedOnly) && !connected) {
-                    if (userInterface == null || !userInterface.confirm(app.getString(R.string.update_subscription_warning))) {
-                        finishUpdate(proxyGroup)
-                        cancel()
-                        return@coroutineScope true
-                    }
+                if (byUser && (subscription.link?.startsWith("http://") == true ||
+                        subscription.updateWhenConnectedOnly) && !connected &&
+                    userInterface?.confirm(app.getString(R.string.update_subscription_warning)) != true) {
+                    cancel()
+                    return@coroutineScope true
                 }
 
-                try {
-                    RawUpdater.doUpdate(proxyGroup, subscription, userInterface, byUser)
+                RawUpdater.doUpdate(proxyGroup, subscription, userInterface, byUser, ::finish)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!ownsUpdate) {
+                    Logs.w("Subscription update notification failed")
                     true
-                } catch (e: Throwable) {
-                    Logs.w(e)
+                } else {
+                    Logs.w("Subscription update failed for group ${proxyGroup.id} (${e.javaClass.simpleName})")
+                    finish(proxyGroup)
                     userInterface?.onUpdateFailure(proxyGroup, e.readableMessage)
-                    finishUpdate(proxyGroup)
                     false
                 }
+            } finally {
+                if (ownsUpdate) withContext(NonCancellable) { finish(proxyGroup) }
             }
         }
-
-
-        suspend fun finishUpdate(proxyGroup: ProxyGroup) {
-            updating.remove(proxyGroup.id)
-            progress.remove(proxyGroup.id)
-            GroupManager.postUpdate(proxyGroup)
-        }
-
     }
-
 }

@@ -18,9 +18,9 @@ import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.fmt.NodeJson
 import io.nekohasekai.sagernet.fmt.NodeJsonReload
+import io.nekohasekai.sagernet.fmt.buildConfig
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.plugin.PluginManager
-import io.nekohasekai.sagernet.utils.DefaultNetworkListener
 import kotlinx.coroutines.*
 import libcore.Libcore
 import moe.matsuri.nb4a.utils.Util
@@ -55,15 +55,16 @@ class BaseService {
                 Intent.ACTION_SHUTDOWN -> service.persistStats()
                 Action.RELOAD -> if (intent.hasExtra(SagerNet.JSON_PROFILE_ID))
                     service.reloadJsonProfile(intent.getLongExtra(SagerNet.JSON_PROFILE_ID, 0L)) else service.reload()
-                // Action.SWITCH_WAKE_LOCK -> runOnDefaultDispatcher { service.switchWakeLock() }
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        if (SagerNet.power.isDeviceIdleMode) {
-                            proxy?.box?.sleep()
-                        } else {
-                            proxy?.box?.wake()
-                            if (DataStore.wakeResetConnections) {
-                                Libcore.resetAllConnections(true)
+                        // The receiver is registered before native initialization and survives until teardown.
+                        val running = proxy
+                        if (state.connected && running != null) {
+                            if (SagerNet.power.isDeviceIdleMode) {
+                                running.box.sleep()
+                            } else {
+                                running.box.wake()
+                                if (DataStore.wakeResetConnections) Libcore.resetAllConnections(true)
                             }
                         }
                     }
@@ -82,11 +83,11 @@ class BaseService {
             }
         }
         var closeReceiverRegistered = false
+        internal val networkMonitor = ServiceNetworkMonitor(service)
 
         internal val binder = ServiceBinder(this)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val startup = ServiceStartup(scope)
-        val connectingJob: Job? get() = startup.job
 
         fun changeState(s: State, msg: String? = null) {
             if (state == s && msg == null) return
@@ -106,20 +107,12 @@ class BaseService {
             if (intent.action == Action.SERVICE) data.binder else null
 
         fun reload() {
-            if (DataStore.selectedProxy == 0L) {
+            val selectedId = DataStore.selectedProxy
+            if (selectedId == 0L) {
                 stopRunner(false, (this as Context).getString(R.string.profile_empty))
-            }
-            if (canReloadSelector()) {
-                val ent = SagerDatabase.proxyDao.getById(DataStore.selectedProxy)
-                val tag = data.proxy!!.config.profileTagMap[ent?.id] ?: ""
-                if (tag.isNotBlank() && ent != null) {
-                    // select from GUI
-                    data.proxy!!.box.selectOutbound(tag)
-                    // or select from webui
-                    // => selector_OnProxySelected
-                }
                 return
             }
+            if (trySelectOutbound(selectedId)) return
             val s = data.state
             when {
                 s == State.Stopped -> startRunner()
@@ -148,16 +141,27 @@ class BaseService {
             }
         }
 
-        fun canReloadSelector(): Boolean {
-            if ((data.proxy?.config?.selectorGroupId ?: -1L) < 0) return false
-            val ent = SagerDatabase.proxyDao.getById(DataStore.selectedProxy) ?: return false
-            val tmpBox = ProxyInstance(ent)
-            tmpBox.buildConfigTmp()
-            if (tmpBox.config.jsonSources != data.proxy?.config?.jsonSources) return false
-            if (tmpBox.lastSelectorGroupId == data.proxy?.lastSelectorGroupId) {
-                return true
+        private fun trySelectOutbound(selectedId: Long): Boolean {
+            if (!data.state.connected) return false
+            val running = data.proxy ?: return false
+            val current = running.config
+            if (current.selectorGroupId < 0) return false
+            val profile = SagerDatabase.proxyDao.getById(selectedId) ?: return false
+            // A selector probe must not publish new Clash API credentials for the running core.
+            val next = try {
+                buildConfig(profile, forPreview = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // Regular startup reports configuration failures through the service state.
+                Logs.w("Selector preview failed (${error.javaClass.simpleName})")
+                return false
             }
-            return false
+            if (next.selectorGroupId != current.selectorGroupId || next.jsonSources != current.jsonSources) {
+                return false
+            }
+            val tag = current.profileTagMap[selectedId]?.takeIf { it.isNotBlank() } ?: return false
+            return running.box.selectOutbound(tag)
         }
 
         suspend fun startProcesses() {
@@ -181,7 +185,7 @@ class BaseService {
                             finally { wakeLock = null }
                         }
                     } finally {
-                        runBlocking { DefaultNetworkListener.stop(this@Interface) }
+                        runBlocking { data.networkMonitor.stop() }
                     }
                 }
             }
@@ -227,29 +231,6 @@ class BaseService {
             runOnDefaultDispatcher { data.proxy?.looper?.checkpoint() }
         }
 
-        // networks
-        var upstreamInterfaceName: String?
-
-        suspend fun preInit() {
-            DefaultNetworkListener.start(this) {
-                SagerNet.connectivity.getLinkProperties(it)?.also { link ->
-                    SagerNet.underlyingNetwork = it
-                    DataStore.vpnService?.updateUnderlyingNetwork()
-                    //
-                    val oldName = upstreamInterfaceName
-                    if (oldName != link.interfaceName) {
-                        upstreamInterfaceName = link.interfaceName
-                    }
-                    if (oldName != null && upstreamInterfaceName != null && oldName != upstreamInterfaceName) {
-                        Logs.d("Network changed: $oldName -> $upstreamInterfaceName")
-                        if (DataStore.networkChangeResetConnections) {
-                            Libcore.resetAllConnections(true)
-                        }
-                    }
-                }
-            }
-        }
-
         var wakeLock: PowerManager.WakeLock?
         fun acquireWakeLock()
 
@@ -290,7 +271,6 @@ class BaseService {
                     addAction(Action.RELOAD)
                     addAction(Intent.ACTION_SHUTDOWN)
                     addAction(Action.CLOSE)
-                    // addAction(Action.SWITCH_WAKE_LOCK)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
                     }
@@ -322,12 +302,14 @@ class BaseService {
                     data.notification!!.initialize()
 
                     Executable.killAll()    // clean up old processes
-                    preInit()
+                    data.networkMonitor.start(proxy)
                     proxy.init()
                     currentCoroutineContext().ensureActive()
+                    data.networkMonitor.publish(proxy)
                     DataStore.currentProfile = profile.id
 
                     proxy.processes = GuardedProcessPool {
+                        if (data.proxy !== proxy || !data.state.started) return@GuardedProcessPool
                         Logs.w(it)
                         stopRunner(false, it.readableMessage)
                     }

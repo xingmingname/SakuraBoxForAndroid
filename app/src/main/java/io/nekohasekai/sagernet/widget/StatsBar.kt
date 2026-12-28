@@ -9,12 +9,17 @@ import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.view.doOnPreDraw
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomappbar.BottomAppBar
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.bg.BaseService
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.ui.MainActivity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class StatsBar @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
@@ -25,6 +30,7 @@ class StatsBar @JvmOverloads constructor(
     private lateinit var rxText: TextView
     private lateinit var behavior: YourBehavior
 
+    private var testJob: Job? = null
     private var allowedOnPage = true
     private var connected = false
     private var visibilityPendingLayout = false
@@ -72,6 +78,7 @@ class StatsBar @JvmOverloads constructor(
 
     fun setAllowedOnPage(allowed: Boolean) {
         allowedOnPage = allowed
+        if (!allowed) cancelConnectionTest()
         refreshVisibility(animate = false)
     }
 
@@ -98,6 +105,7 @@ class StatsBar @JvmOverloads constructor(
         if (connected) {
             setStatus(context.getText(R.string.vpn_connected))
         } else {
+            cancelConnectionTest()
             updateSpeed(0, 0)
             setStatus(
                 context.getText(
@@ -125,40 +133,45 @@ class StatsBar @JvmOverloads constructor(
         }"
     }
 
+    fun cancelConnectionTest() {
+        val job = testJob ?: return
+        testJob = null
+        job.cancel()
+        isEnabled = true
+        if (connected) setStatus(context.getText(R.string.vpn_connected))
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelConnectionTest()
+        super.onDetachedFromWindow()
+    }
+
     fun testConnection() {
+        if (!connected || !allowedOnPage || testJob != null) return
         val activity = context as MainActivity
         isEnabled = false
         setStatus(app.getText(R.string.connection_test_testing))
-        runOnDefaultDispatcher {
+        val request = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val elapsed = activity.urlTest()
-                onMainDispatcher {
+                setStatus(app.getString(
+                    if (DataStore.connectionTestURL.startsWith("https://")) R.string.connection_test_available
+                    else R.string.connection_test_available_http,
+                    elapsed,
+                ))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (connected) setStatus(context.getText(R.string.vpn_connected))
+                activity.snackbar(app.getString(R.string.connection_test_error, error.readableMessage)).show()
+            } finally {
+                if (testJob === coroutineContext[Job]) {
+                    testJob = null
                     isEnabled = true
-                    setStatus(
-                        app.getString(
-                            if (DataStore.connectionTestURL.startsWith("https://")) {
-                                R.string.connection_test_available
-                            } else {
-                                R.string.connection_test_available_http
-                            }, elapsed
-                        )
-                    )
-                }
-
-            } catch (e: Exception) {
-                Logs.w(e.toString())
-                onMainDispatcher {
-                    isEnabled = true
-                    setStatus(app.getText(R.string.connection_test_testing))
-
-                    activity.snackbar(
-                        app.getString(
-                            R.string.connection_test_error, e.readableMessage
-                        )
-                    ).show()
                 }
             }
         }
+        testJob = request
+        request.start()
     }
-
 }

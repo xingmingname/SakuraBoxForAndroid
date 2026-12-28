@@ -6,9 +6,7 @@ import io.nekohasekai.sagernet.bg.proto.TrafficTotals
 internal data class DashboardFrame(
     val monitor: ConnectionMonitorState,
     val rate: TrafficTotals?,
-    val points: List<DashboardRate>,
     val connections: DashboardPage,
-    val apps: List<DashboardRank>,
 )
 
 /** All package lookups, rate calculations and filtering are performed off the UI thread. */
@@ -16,16 +14,13 @@ internal class DashboardPresenter(context: Context) {
     private val applications = DashboardAppLookup(context.applicationContext.packageManager)
     private var previousConnections = emptyMap<String, DashboardConnection>()
     private var previousSession = 0L
-    private val speed = DashboardSpeedHistory()
+    private val speed = DashboardSpeed()
     private var last: ConnectionMonitorState? = null
     private var rows = emptyList<DashboardConnection>()
-    private var points = emptyList<DashboardRate>()
     private var rate: TrafficTotals? = null
-    private var ranks = emptyList<DashboardRank>()
-    private var lastApplications: List<DashboardAppTraffic>? = null
 
     fun pause() {
-        speed.pause()
+        speed.reset()
         previousConnections = emptyMap()
         last = null
     }
@@ -33,18 +28,8 @@ internal class DashboardPresenter(context: Context) {
     fun frame(state: ConnectionMonitorState, filter: DashboardFilter): DashboardFrame {
         if (last !== state) {
             val session = state.dashboard?.started ?: 0
-            if (session != previousSession) {
-                previousConnections = emptyMap()
-                lastApplications = null
-                ranks = emptyList()
-            }
+            if (session != previousSession) previousConnections = emptyMap()
             previousSession = session
-            val appTraffic = state.dashboard?.applications
-            if (appTraffic !== lastApplications) {
-                applications.beginBatch()
-                ranks = applications.rank(state.dashboard)
-                lastApplications = appTraffic
-            }
             applications.beginBatch()
             rows = state.connections.map { item ->
                 val old = previousConnections[item.id]
@@ -64,14 +49,9 @@ internal class DashboardPresenter(context: Context) {
                 DashboardConnection(item, name, rate)
             }
             previousConnections = rows.associateBy { it.connection.id }
-            rate = when {
-                state.dashboard != null -> speed.update(state.dashboard)
-                state.connected == false -> speed.update(null)
-                else -> { speed.pause(); null }
-            }
-            points = if (state.dashboard?.bytes != null) speed.points() else emptyList()
+            rate = speed.update(state.dashboard)
             last = state
         }
-        return DashboardFrame(state, rate, points, filterDashboardConnections(rows, filter), ranks)
+        return DashboardFrame(state, rate, filterDashboardConnections(rows, filter))
     }
 }

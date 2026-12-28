@@ -71,7 +71,6 @@ object ConnectionSecurity {
             val utls = tls.getAsJsonObject("utls") ?: JsonObject().also { tls.add("utls", it) }
             utls.addProperty("enabled", true)
         }
-        if (tls.size() == 0) result.remove("tls")
         return result
     }
 

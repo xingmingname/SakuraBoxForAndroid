@@ -25,7 +25,7 @@
             android:id="@+id/nav_brand_theme"
             android:checkable="false"
             android:icon="@drawable/ic_baseline_color_lens_24"
-            android:title="@string/brand_theme_menu" />
+            android:title="@string/appearance_title" />
     </group>
 
     <group

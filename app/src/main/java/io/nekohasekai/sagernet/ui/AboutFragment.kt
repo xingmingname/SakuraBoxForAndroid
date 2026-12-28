@@ -74,8 +74,8 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
         val binding = LayoutAboutBinding.bind(requireView())
         val brand = BrandThemeManager.appearance(binding.root.context)
         brand.showLogo(binding.brandLogo)
-        binding.brandLogo.setContentDescription(getString(brand.theme.aboutTitle))
-        binding.brandName.setText(brand.theme.aboutTitle)
+        binding.brandLogo.setContentDescription(getString(R.string.app_name_long))
+        binding.brandName.setText(R.string.app_name_long)
     }
 
     class AboutContent : MaterialAboutFragment() {

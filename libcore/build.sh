@@ -28,6 +28,6 @@ if [ ! -s "$OUTPUT_AAR" ]; then
   exit 1
 fi
 mkdir -p "$(dirname "$APP_AAR")"
-cp -n "$OUTPUT_AAR" "$APP_AAR"
+cp -n "$OUTPUT_AAR" "$APP_AAR" || exit 1
 echo ">> generated $(realpath "$OUTPUT_AAR")"
 echo ">> installed $(realpath "$APP_AAR")"

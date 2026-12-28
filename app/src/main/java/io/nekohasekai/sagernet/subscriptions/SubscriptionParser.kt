@@ -2,8 +2,12 @@ package io.nekohasekai.sagernet.group
 
 import io.nekohasekai.sagernet.fmt.AbstractBean
 import io.nekohasekai.sagernet.fmt.hysteria.parseHysteria1Json
+import io.nekohasekai.sagernet.fmt.nakis.NakisImportException
+import io.nekohasekai.sagernet.fmt.nakis.NakisOptions
 import io.nekohasekai.sagernet.fmt.nakis.NakisShareLink
 import io.nekohasekai.sagernet.fmt.shadowsocks.parseShadowsocks
+import io.nekohasekai.sagernet.fmt.snell.SnellImportException
+import io.nekohasekai.sagernet.fmt.snell.importSnellOutbound
 import io.nekohasekai.sagernet.fmt.trojan_go.parseTrojanGo
 import io.nekohasekai.sagernet.fmt.wireguard.parseWireGuardSubscription
 import io.nekohasekai.sagernet.ktx.*
@@ -21,16 +25,25 @@ import org.json.JSONTokener
 import java.io.InterruptedIOException
 
 internal object SubscriptionParser {
-    suspend fun parseRaw(text: String, fileName: String = ""): List<AbstractBean>? {
+    private val clashHeader = Regex("""(?m)^[ \t]*\{?[ \t]*proxies:""")
+    private val wireGuardHeader = Regex("""(?m)^[ \t]*\[Interface\]""")
+
+    suspend fun parseRaw(
+        text: String,
+        fileName: String = "",
+        rejectInvalidNakis: Boolean = false,
+        onUnsupported: (String) -> Unit = {},
+    ): List<AbstractBean>? {
         currentCoroutineContext().ensureActive()
         ImportLimits.checkText(text)
-        if (text.trimStart().startsWith(NakisShareLink.PREFIX, ignoreCase = true)) {
-            return parseProxies(text).takeIf { it.isNotEmpty() }
+        if (text.removePrefix("\uFEFF").trimStart().startsWith(NakisShareLink.PREFIX, ignoreCase = true)) {
+            return parseProxies(text, rejectInvalidNakis).takeIf { it.isNotEmpty() }
         }
 
-        if (text.contains("proxies:")) {
-            parseClashSubscription(text)?.let { return it }
-        } else if (text.contains("[Interface]")) {
+        // A password in a JSON string can itself contain a YAML or WireGuard marker.
+        if (text.contains("proxies:") && clashHeader.containsMatchIn(text)) {
+            parseClashSubscription(text, onUnsupported)?.let { return it }
+        } else if (text.contains("[Interface]") && wireGuardHeader.containsMatchIn(text)) {
             // wireguard
             try {
                 val peers = runInterruptible(Dispatchers.Default) { parseWireGuardSubscription(text) } ?: return null
@@ -42,27 +55,35 @@ internal object SubscriptionParser {
                 return proxies
             } catch (e: Exception) {
                 if (e is ImportLimits.InputLimitException || e is InterruptedIOException || e is CancellationException) throw e
-                Logs.w(e)
+                Logs.d("WireGuard subscription parsing failed (${e.javaClass.simpleName})")
             }
         }
 
         try {
             val json = runInterruptible(Dispatchers.Default) { JSONTokener(text).nextValue() }
-            return runInterruptible(Dispatchers.Default) { parseJSON(json) }
+            runInterruptible(Dispatchers.Default) { parseJSON(json) }?.let { return it }
+        } catch (e: NakisImportException) {
+            throw e
+        } catch (e: SnellImportException) {
+            // Already identified as native JSON. Do not reinterpret bad versions as links.
+            throw e
         } catch (ignored: Exception) {
             if (ignored is ImportLimits.InputLimitException || ignored is InterruptedIOException || ignored is CancellationException) throw ignored
         }
 
         try {
-            return parseProxies(text.decodeBase64UrlSafe()).takeIf { it.isNotEmpty() }
+            return parseProxies(text.removePrefix("\uFEFF").decodeBase64UrlSafe(), rejectInvalidNakis).takeIf { it.isNotEmpty() }
                 ?: error("Not found")
         } catch (e: Exception) {
             if (e is ImportLimits.InputLimitException || e is InterruptedIOException || e is CancellationException) throw e
-            Logs.w(e)
+            if (e is NakisImportException) throw e
+            Logs.d("Base64 subscription parsing failed (${e.javaClass.simpleName})")
         }
 
         try {
-            return parseProxies(text).takeIf { it.isNotEmpty() } ?: error("Not found")
+            return parseProxies(text, rejectInvalidNakis).takeIf { it.isNotEmpty() } ?: error("Not found")
+        } catch (e: NakisImportException) {
+            throw e
         } catch (e: SubscriptionFoundException) {
             throw e
         } catch (ignored: Exception) {
@@ -72,15 +93,23 @@ internal object SubscriptionParser {
         return null
     }
 
-    private fun parseJSON(json: Any): List<AbstractBean> {
+    private fun importNakis(json: JSONObject) = try {
+        requireNotNull(NakisOptions.importOutbound(json.toString()))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: IllegalArgumentException) {
+        // Do not fall back to generic outbound parsing or show credentials in diagnostics.
+        throw NakisImportException()
+    }
+
+    private fun parseJSON(json: Any): List<AbstractBean>? {
         ImportLimits.checkCancelled()
         val proxies = ArrayList<AbstractBean>()
 
         if (json is JSONObject) {
             when {
-                json.optString("type") == "nakis" -> {
-                    io.nekohasekai.sagernet.fmt.nakis.NakisOptions.importOutbound(json.toString())?.let { return listOf(it) }
-                }
+                json.optString("type") == "snell" -> return listOf(importSnellOutbound(json.toString()))
+                json.optString("type") == "nakis" -> return listOf(importNakis(json))
                 json.optString("type") == "sudoku" -> {
                     io.nekohasekai.sagernet.fmt.sudoku.SudokuOptions.importOutbound(json.toString())?.let { return listOf(it) }
                 }
@@ -127,8 +156,9 @@ internal object SubscriptionParser {
                             }
                         }.map {
                             ImportLimits.checkCancelled()
+                            if (it.optString("type") == "snell") return@map importSnellOutbound(it.toString())
+                            if (it.optString("type") == "nakis") return@map importNakis(it)
                             (if (it.optString("type") == "sudoku") io.nekohasekai.sagernet.fmt.sudoku.SudokuOptions.importOutbound(it.toString()) else null)
-                                ?: (if (it.optString("type") == "nakis") io.nekohasekai.sagernet.fmt.nakis.NakisOptions.importOutbound(it.toString()) else null)
                                 ?: moe.matsuri.nb4a.proxy.anytls.importAnyTLSOutbound(it.toString()) ?: ConfigBean().apply {
                                 applyDefaultValues()
                                 type = 1
@@ -138,6 +168,12 @@ internal object SubscriptionParser {
                         }
                 }
 
+                // Standalone client.json has no type or separate port. Match after
+                // other formats so an unrelated "key" cannot mask a typed profile.
+                !json.has("type") && !json.has("server_port") && json.has("server") && json.has("key") &&
+                    (json.has("security") || json.has("sni") || json.has("tls_pins")) ->
+                    return listOf(importNakis(json))
+
                 json.has("server") && json.has("server_port") -> {
                     return listOf(ConfigBean().applyDefaultValues().apply {
                         type = 1
@@ -145,17 +181,21 @@ internal object SubscriptionParser {
                     })
                 }
             }
+            return null
         } else {
-            json as JSONArray
-            ImportLimits.checkNodeCount(json.length().toLong())
-            json.forEach { _, it ->
+            val array = json as? JSONArray ?: return null
+            ImportLimits.checkNodeCount(array.length().toLong())
+            var recognized = array.length() == 0
+            array.forEach { _, it ->
                 ImportLimits.checkCancelled()
                 if (isJsonObjectValid(it)) {
-                    val parsed = parseJSON(it)
+                    val parsed = parseJSON(it) ?: return@forEach
+                    recognized = true
                     ImportLimits.checkNodeCount(proxies.size.toLong() + parsed.size)
                     proxies.addAll(parsed)
                 }
             }
+            if (!recognized) return null
         }
 
         proxies.forEach { it.initializeDefaultValues() }

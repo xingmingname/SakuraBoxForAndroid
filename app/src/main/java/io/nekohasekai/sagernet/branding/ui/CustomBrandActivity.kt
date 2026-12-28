@@ -30,6 +30,7 @@ import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.appearance.AppearanceThemeManager
 import io.nekohasekai.sagernet.branding.BrandAppearance
 import io.nekohasekai.sagernet.branding.BrandImageKind
 import io.nekohasekai.sagernet.branding.BrandImages
@@ -211,8 +212,8 @@ class CustomBrandActivity : ThemedActivity() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) { BrandThemeManager.saveCustom(applicationContext, snapshot) }
-                BrandThemeManager.select(this@CustomBrandActivity, BrandTheme.CUSTOM)
-                finish()
+                if (AppearanceThemeManager.applyBrand(BrandTheme.CUSTOM)) finish()
+                else showMessage(R.string.appearance_launcher_pending)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

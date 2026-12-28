@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="brand_theme_menu">主题</string>
-    <string name="brand_theme_sakura">默认主题</string>
-    <string name="brand_theme_neko">经典主题</string>
-    <string name="brand_theme_card_description">%1$s，%2$s</string>
     <string name="brand_theme_failure">无法切换品牌主题</string>
     <string name="brand_custom">自定义主题</string>
     <string name="brand_custom_theme_name">主题名称</string>

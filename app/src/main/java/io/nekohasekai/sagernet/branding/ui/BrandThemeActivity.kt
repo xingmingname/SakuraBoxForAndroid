@@ -1,6 +1,5 @@
 package io.nekohasekai.sagernet.ui
 
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
@@ -14,50 +13,48 @@ import androidx.core.view.updatePadding
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.snackbar.Snackbar
 import io.nekohasekai.sagernet.R
-import io.nekohasekai.sagernet.branding.BrandAppearance
+import io.nekohasekai.sagernet.appearance.AppearanceLauncher
 import io.nekohasekai.sagernet.branding.BrandTheme
-import io.nekohasekai.sagernet.branding.BrandThemeManager
 import io.nekohasekai.sagernet.databinding.LayoutAppbarBinding
 import io.nekohasekai.sagernet.databinding.LayoutBrandThemeBinding
 import io.nekohasekai.sagernet.databinding.LayoutBrandThemeCardBinding
-import io.nekohasekai.sagernet.ktx.Logs
 
 class BrandThemeActivity : ThemedActivity() {
     private lateinit var binding: LayoutBrandThemeBinding
+    private var nekoSelected = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = LayoutBrandThemeBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        configureBrandToolbar(binding.brandAppbar, binding.root, R.string.appearance_launcher_icon)
 
-        configureBrandToolbar(binding.brandAppbar, binding.root, R.string.brand_theme_menu)
-        binding.customBrandCard.setOnClickListener {
-            startActivity(Intent(this, CustomBrandActivity::class.java))
-        }
-        for ((card, brand) in builtInCards()) {
-            bindCard(card, brand)
-            card.root.setOnClickListener {
-                try {
-                    BrandThemeManager.select(this, brand)
-                } catch (error: RuntimeException) {
-                    Logs.w(error)
-                    Snackbar.make(binding.root, R.string.brand_theme_failure, Snackbar.LENGTH_LONG).show()
-                }
-                render()
+        bindCard(binding.brandSakura, BrandTheme.SAKURA)
+        bindCard(binding.brandNeko, BrandTheme.NEKO)
+        select(savedInstanceState?.getBoolean(PENDING_NEKO) ?: AppearanceLauncher.isClassic(this))
+        binding.confirmIcon.setOnClickListener {
+            if (AppearanceLauncher.confirm(this, nekoSelected)) {
+                finish()
+            } else {
+                Snackbar.make(binding.root, R.string.launcher_icon_failure, Snackbar.LENGTH_LONG).show()
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        render()
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(PENDING_NEKO, nekoSelected)
+        super.onSaveInstanceState(outState)
     }
 
-    private fun builtInCards() =
-        listOf(binding.brandSakura to BrandTheme.SAKURA, binding.brandNeko to BrandTheme.NEKO)
+    private fun bindCard(card: LayoutBrandThemeCardBinding, brand: BrandTheme) {
+        card.brandIcon.setImageResource(brand.previewIcon)
+        card.brandName.setText(brand.label)
+        card.root.contentDescription = getString(brand.label)
+        card.root.setOnClickListener { select(brand == BrandTheme.NEKO) }
+    }
 
-    private fun render() {
-        val selected = BrandThemeManager.current(this)
+    private fun select(neko: Boolean) {
+        nekoSelected = neko
         val accent = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorPrimary)
         val outline = MaterialColors.layer(
             binding.root,
@@ -66,38 +63,18 @@ class BrandThemeActivity : ThemedActivity() {
             0.24f,
         )
         val stroke = resources.getDimensionPixelSize(R.dimen.brand_theme_card_stroke)
-        for ((card, brand) in builtInCards()) {
-            val checked = brand == selected
+        fun mark(card: LayoutBrandThemeCardBinding, checked: Boolean) {
             card.root.isChecked = checked
             card.root.strokeColor = if (checked) accent else outline
             card.root.strokeWidth = if (checked) stroke * 2 else stroke
             card.brandCheck.visibility = if (checked) View.VISIBLE else View.INVISIBLE
         }
-
-        val customSelected = selected == BrandTheme.CUSTOM
-        val custom = BrandThemeManager.custom(this)
-        val card = binding.customBrandCard
-        card.isChecked = customSelected
-        card.strokeColor = if (customSelected) accent else outline
-        card.strokeWidth = if (customSelected) stroke * 2 else stroke
-        BrandAppearance(BrandTheme.CUSTOM, custom).showLogo(binding.customBrandIcon)
-        binding.customBrandCheck.visibility = if (customSelected) View.VISIBLE else View.INVISIBLE
-        binding.customBrandDescription.text = custom.themeName
-        binding.customBrandDescription.visibility = if (custom.themeName.isEmpty()) View.GONE else View.VISIBLE
-        card.contentDescription = if (custom.themeName.isBlank()) getString(R.string.brand_custom)
-            else getString(R.string.brand_theme_card_description, getString(R.string.brand_custom), custom.themeName)
+        mark(binding.brandSakura, !neko)
+        mark(binding.brandNeko, neko)
     }
 
-    private fun bindCard(card: LayoutBrandThemeCardBinding, brand: BrandTheme) {
-        val description = when (brand) {
-            BrandTheme.SAKURA -> R.string.brand_theme_sakura
-            BrandTheme.NEKO -> R.string.brand_theme_neko
-            BrandTheme.CUSTOM -> error("Use the custom theme card")
-        }
-        card.brandIcon.setImageResource(brand.previewIcon)
-        card.brandName.setText(brand.label)
-        card.brandDescription.setText(description)
-        card.root.contentDescription = getString(R.string.brand_theme_card_description, getString(brand.label), getString(description))
+    private companion object {
+        const val PENDING_NEKO = "pending-neko-icon"
     }
 }
 

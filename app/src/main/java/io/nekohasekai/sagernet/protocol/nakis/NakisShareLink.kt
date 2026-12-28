@@ -14,11 +14,14 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
 
-/** Import of the Nakis v1 link.go format at 33eb35178ad6c6774144baf562f589d612578603. */
+internal class NakisImportException : IllegalArgumentException("Invalid or unsupported Nakis configuration")
+
+/** Official Key links and the previous UUID v1 format are distinct wire generations. */
 object NakisShareLink {
     const val PREFIX = "nakis://"
     private val uuidHex = Regex("[0-9a-fA-F]{32}")
     private val pinHex = Regex("[0-9a-f]{64}")
+    private val linkParams = setOf("security", "sni", "pin", "ech", "alt")
     private val base64 = Regex("[A-Za-z0-9+/]*")
     private val durationTerm = Regex("""([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h)""")
     private val durationUnits = mapOf(
@@ -39,11 +42,66 @@ object NakisShareLink {
     fun export(bean: NakisBean): String? {
         if (NodeJson.enabled(bean) || bean.customConfigJson.orEmpty().isNotBlank() ||
             bean.customOutboundJson.orEmpty().isNotBlank()) return null
-        return runCatching { formatV1(bean) }.getOrNull()
+        return runCatching {
+            val options = ProtocolOptions.parse(bean.protocolOptionsJson)
+            if (options.has("key")) formatKeyLink(bean, options) else formatV1(bean, options)
+        }.getOrNull()
     }
 
-    private fun formatV1(bean: NakisBean): String {
-        val options = ProtocolOptions.parse(bean.protocolOptionsJson)
+    private fun formatKeyLink(bean: NakisBean, stored: JsonObject): String {
+        // The official URI omits tuning and DoH. Preserve non-default settings
+        // through SakuraBox's universal export rather than silently dropping them.
+        val options = NakisOptions.effectiveOptions(stored)
+        for ((field, value) in stored.entrySet()) {
+            if (value.isJsonNull && field in setOf("tls_pins", "shape_up", "doh", "server_alternates")) {
+                options.remove(field)
+                continue
+            }
+            when (field) {
+                "key", "security", "sni", "ech_config" -> require(value.isJsonPrimitive && value.asJsonPrimitive.isString)
+                "server_alternates", "tls_pins" -> require(value.isJsonArray && value.asJsonArray.all {
+                    it.isJsonPrimitive && it.asJsonPrimitive.isString
+                })
+                "doh", "shape_up" -> require(value.isJsonArray && value.asJsonArray.size() == 0)
+                else -> require(field in NakisClient.numericDefaults && value.isJsonPrimitive &&
+                    value.asJsonPrimitive.isNumber && value.asString.toIntOrNull() == NakisClient.numericDefaults[field])
+            }
+        }
+        val key = normalizeKey(options["key"].asString)
+        val server = formatServer(normalizeServerName(bean.serverAddress.removeSurrounding("[", "]")), bean.serverPort)
+        val params = linkedMapOf<String, String>()
+        when (NakisClient.security(options)) {
+            "enc" -> params["security"] = "enc"
+            "tls", "" -> Unit
+            else -> error("Invalid Nakis security")
+        }
+        options["sni"]?.asString?.takeIf { it.isNotEmpty() }?.let { params["sni"] = normalizeServerName(it) }
+        options.getAsJsonArray("tls_pins")?.takeIf { it.size() > 0 }?.let { pins ->
+            params["pin"] = pins.joinToString(",") { normalizePin(it.asString) }
+        }
+        options["ech_config"]?.asString?.takeIf { it.isNotEmpty() }?.let {
+            params["ech"] = Base64.encodeToString(Base64.decode(normalizeEch(it), Base64.DEFAULT),
+                Base64.NO_WRAP or Base64.NO_PADDING or Base64.URL_SAFE)
+        }
+        options.getAsJsonArray("server_alternates")?.let { list ->
+            val alternates = list.map {
+                val (host, port) = parseServer(it.asString)
+                formatServer(host, port)
+            }.distinct().filterNot { it == server }
+            if (alternates.isNotEmpty()) params["alt"] = alternates.joinToString(",")
+        }
+        val link = buildString {
+            append(PREFIX).append(key).append('@').append(server)
+            // Parameter values above contain only normalized names, IP literals,
+            // decimal ports, hex, raw URL-safe Base64, and the upstream delimiters.
+            if (params.isNotEmpty()) append(params.entries.joinToString("&", "?") { "${it.key}=${it.value}" })
+            if (!bean.name.isNullOrEmpty()) append('#').append(encode(bean.name))
+        }
+        readLink(link)
+        return link
+    }
+
+    private fun formatV1(bean: NakisBean, options: JsonObject): String {
         // Keep SN available whenever v1 cannot represent the saved node.
         val supported = setOf("uuid", "tls", "sni", "tls_pins", "ech_config", "server_alternates",
             "shape_up", "pool_lo", "pool_hi", "congestion") + uriNumbers.keys + uriDurations.keys
@@ -80,7 +138,7 @@ object NakisShareLink {
         string("sni")?.let { params["sni"] = normalizeHost(it) }
         strings("tls_pins")?.takeIf { it.isNotEmpty() }?.let { params["pin"] = it.joinToString(",") }
         string("ech_config")?.let {
-            params["ech"] = Base64.encodeToString(Base64.decode(normalizeEch(it), Base64.DEFAULT),
+            params["ech"] = Base64.encodeToString(Base64.decode(normalizeLinkEch(it), Base64.DEFAULT),
                 Base64.NO_WRAP or Base64.NO_PADDING or Base64.URL_SAFE)
         }
         strings("server_alternates")?.takeIf { it.isNotEmpty() }?.let { params["alt"] = it.joinToString(",") }
@@ -105,7 +163,7 @@ object NakisShareLink {
             append(params.entries.joinToString("&") { "${it.key}=${encode(it.value)}" })
             if (!bean.name.isNullOrEmpty()) append('#').append(encode(bean.name))
         }
-        val roundTrip = ProtocolOptions.parse(parseV1(link).protocolOptionsJson)
+        val roundTrip = ProtocolOptions.parse(readLink(link).protocolOptionsJson)
         // Both the URI and core normalize these numbers with the same official rules.
         require(roundTrip["uuid"]?.asString == uuid)
         return link
@@ -114,7 +172,7 @@ object NakisShareLink {
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     fun parse(link: String): NakisBean = try {
-        parseV1(link)
+        readLink(link)
     } catch (_: IllegalArgumentException) {
         // The Java URI and escape decoders can include credentials in exceptions.
         throw IllegalArgumentException("Invalid or unsupported Nakis share link")
@@ -122,7 +180,7 @@ object NakisShareLink {
         throw IllegalArgumentException("Invalid or unsupported Nakis share link")
     }
 
-    private fun parseV1(link: String): NakisBean {
+    private fun readLink(link: String): NakisBean {
         ImportLimits.checkText(link)
         val input = link.trimLinkSpace()
         require(input.startsWith(PREFIX, ignoreCase = true))
@@ -132,12 +190,16 @@ object NakisShareLink {
         // Validate the authority's escapes and bracketed IPv6 with the JVM URI parser.
         require(URI(PREFIX + authority).rawAuthority == authority)
         require('@' in authority)
-        val uuid = decode(authority.substringBeforeLast('@').substringBefore(':'), form = false)
-        require(uuidHex.matches(uuid.replace("-", "")))
+        val user = authority.substringBeforeLast('@')
+        val identity = decode(user.substringBefore(':'), form = false)
+        // A valid 32-byte Key is 43 Base64 characters, plus an optional '='.
+        val legacy = identity.length !in 43..44 && uuidHex.matches(identity.replace("-", ""))
+        val path = decode(address.removePrefix(authority), form = false)
+        if (!legacy) require(':' !in user && (path.isEmpty() || path == "/"))
         val (rawHost, rawPort) = endpoint(authority.substringAfterLast('@'))
-        val (host, port) = normalizeEndpoint(decode(rawHost, form = false), rawPort)
-        // Go's URL parser also checks percent escapes in the otherwise unused path.
-        decode(address.substringAfter('/', ""), form = false)
+        val hostText = decode(rawHost, form = false)
+        val (host, port) = if (legacy) normalizeEndpoint(hostText, rawPort)
+            else normalizeServerName(hostText) to parsePort(rawPort)
 
         val query = mutableMapOf<String, String>()
         for (item in main.substringAfter('?', "").splitToSequence('&')) {
@@ -145,8 +207,100 @@ object NakisShareLink {
             require(';' !in item)
             val key = decode(item.substringBefore('='), form = true)
             val value = decode(item.substringAfter('=', ""), form = true)
-            if (key !in query) query[key] = value // url.Values.Get uses the first value.
+            if (!legacy) require(key in linkParams && key !in query && value.isNotEmpty())
+            if (key !in query) query[key] = value // Legacy url.Values.Get uses the first value.
         }
+        val options = if (legacy) {
+            // Never reinterpret a malformed Key link requesting ENC as a UUID node.
+            require("security" !in query)
+            legacyOptions(identity, host, port, query)
+        } else keyOptions(identity, host, port, query)
+        return NakisBean().apply {
+            serverAddress = host
+            serverPort = port
+            name = decode(input.substringAfter('#', ""), form = false)
+            protocolOptionsJson = options.toString()
+            initializeDefaultValues()
+            NodeJson.checkStorage(this)
+        }
+    }
+
+    private fun keyOptions(identity: String, host: String, port: Int, query: Map<String, String>): JsonObject {
+        val security = query["security"] ?: "tls"
+        require(security == "tls" || security == "enc")
+        if (security == "tls") {
+            require("sni" in query || "pin" in query)
+            require("ech" !in query || "sni" in query)
+        } else require("sni" !in query && "pin" !in query && "ech" !in query)
+
+        return JsonObject().apply {
+            addProperty("key", normalizeKey(identity))
+            if ("security" in query) addProperty("security", security)
+            query["sni"]?.let { addProperty("sni", normalizeServerName(it)) }
+            query["pin"]?.let { pins ->
+                add("tls_pins", JsonArray().apply {
+                    pins.splitToSequence(',').forEach { add(normalizePin(it)) }
+                })
+            }
+            query["ech"]?.let { addProperty("ech_config", normalizeLinkEch(it)) }
+            query["alt"]?.let { alternates ->
+                val servers = linkedSetOf(host to port)
+                for (entry in alternates.splitToSequence(',')) servers.add(parseServer(entry))
+                if (servers.size > 1) add("server_alternates", JsonArray().apply {
+                    for ((address, service) in servers.drop(1)) add(formatServer(address, service))
+                })
+            }
+        }
+    }
+
+    internal fun formatServer(host: String, port: Int) = if (':' in host) "[$host]:$port" else "$host:$port"
+
+    internal fun parseServer(text: String): Pair<String, Int> {
+        val (host, port) = endpoint(text.trimLinkSpace())
+        return normalizeServerName(host) to parsePort(port)
+    }
+
+    internal fun normalizeServerName(text: String): String {
+        val host = text.trimLinkSpace()
+        canonicalIp(host)?.let { return it }
+        val name = host.removeSuffix(".")
+        require(name.length in 1..253)
+        for (label in name.removeSuffix(".").splitToSequence('.')) {
+            require(label.length in 1..63 && label.all {
+                it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_'
+            })
+        }
+        return name.lowercase(Locale.ROOT)
+    }
+
+    internal fun normalizePin(text: String): String =
+        text.trimLinkSpace().replace(":", "").lowercase(Locale.ROOT).also { require(pinHex.matches(it)) }
+
+    // paw.Pick tries both Base64 alphabets independently. Android's decoder silently
+    // skips invalid characters, so validate the alphabet and padding before decoding.
+    internal fun normalizeKey(text: String): String {
+        val encoded = text.trimLinkSpace().replace("\r", "").replace("\n", "")
+        val raw = encoded.removeSuffix("=")
+        require(raw.length == 43)
+        val standard = if ('-' in raw || '_' in raw) {
+            require('+' !in raw && '/' !in raw)
+            raw.replace('-', '+').replace('_', '/')
+        } else raw
+        require(base64.matches(standard))
+        val bytes = Base64.decode(standard, Base64.DEFAULT)
+        require(bytes.size == 32 && bytes.any { it.toInt() != 0 })
+        return Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.NO_PADDING or Base64.URL_SAFE)
+    }
+
+    // Client JSON uses padded standard Base64, unlike the URL-safe link parameter.
+    internal fun normalizeEch(text: String): String {
+        val encoded = text.replace("\r", "").replace("\n", "")
+        require(encoded.isNotEmpty() && encoded.length % 4 == 0 &&
+            base64.matches(encoded.removeSuffix("=").removeSuffix("=")))
+        return Base64.encodeToString(Base64.decode(encoded, Base64.DEFAULT), Base64.NO_WRAP)
+    }
+
+    private fun legacyOptions(uuid: String, host: String, port: Int, query: Map<String, String>): JsonObject {
         fun value(key: String) = query[key]?.takeIf { it.isNotEmpty() }
         fun number(key: String) = value(key)?.let(::integer)
         number("v")?.let { require(it == 1L) }
@@ -159,20 +313,16 @@ object NakisShareLink {
         require(!tls || sni != null || pin != null)
         require(ech == null || sni != null)
 
-        val options = JsonObject().apply {
+        return JsonObject().apply {
             addProperty("uuid", uuid)
             if ("tls" in query) addProperty("tls", tls)
             sni?.let { addProperty("sni", it) }
             pin?.let { pins ->
                 add("tls_pins", JsonArray().apply {
-                    pins.splitToSequence(',').forEach {
-                        val normalized = it.trim().replace(":", "").lowercase(Locale.ROOT)
-                        require(pinHex.matches(normalized))
-                        add(normalized)
-                    }
+                    pins.splitToSequence(',').forEach { add(normalizePin(it)) }
                 })
             }
-            ech?.let { addProperty("ech_config", normalizeEch(it)) }
+            ech?.let { addProperty("ech_config", normalizeLinkEch(it)) }
             value("alt")?.let { alternates ->
                 val servers = linkedSetOf(host to port)
                 for (entry in alternates.splitToSequence(',').map { it.trimLinkSpace() }.filter { it.isNotEmpty() }) {
@@ -182,7 +332,7 @@ object NakisShareLink {
                 if (servers.size > 1) {
                     add("server_alternates", JsonArray().apply {
                         for ((address, service) in servers.drop(1)) {
-                            add(if (':' in address) "[$address]:$service" else "$address:$service")
+                            add(formatServer(address, service))
                         }
                     })
                 }
@@ -214,14 +364,6 @@ object NakisShareLink {
             number("quiet")?.let { addProperty("send_quiet", it.coerceIn(0, 64)) }
             value("wait")?.let { addProperty("shape_wait", duration(it, "20ms")) }
         }
-        return NakisBean().apply {
-            serverAddress = host
-            serverPort = port
-            name = decode(input.substringAfter('#', ""), form = false)
-            protocolOptionsJson = options.toString()
-            initializeDefaultValues()
-            NodeJson.checkStorage(this)
-        }
     }
 
     private fun decode(text: String, form: Boolean) =
@@ -244,10 +386,13 @@ object NakisShareLink {
         return host to port
     }
 
-    private fun normalizeEndpoint(host: String, port: String): Pair<String, Int> {
+    private fun parsePort(port: String): Int {
         require(port.all { it in '0'..'9' })
-        val service = requireNotNull(port.trimStart('0').toIntOrNull())
-        require(service in 1..65535)
+        return requireNotNull(port.trimStart('0').toIntOrNull()).also { require(it in 1..65535) }
+    }
+
+    private fun normalizeEndpoint(host: String, port: String): Pair<String, Int> {
+        val service = parsePort(port)
         if ('%' !in host) return normalizeHost(host) to service
 
         val literal = host.substringBefore('%')
@@ -267,7 +412,7 @@ object NakisShareLink {
 
     private fun String.trimLinkSpace() = trim { it in '\t'..'\r' || it == '\u0085' || Character.isSpaceChar(it) }
 
-    // Mirrors the upstream normHost rules without resolving names.
+    // Retain the legacy UUID generation’s relaxed naming rules.
     private fun normalizeHost(input: String): String {
         val host = input.trimLinkSpace()
         require(host.isNotEmpty() && '%' !in host)
@@ -298,7 +443,7 @@ object NakisShareLink {
         return requireNotNull(text.toLongOrNull())
     }
 
-    private fun normalizeEch(text: String): String {
+    private fun normalizeLinkEch(text: String): String {
         val normalized = text.trim().trimEnd('=').replace(' ', '+').replace('-', '+').replace('_', '/')
             .replace("\r", "").replace("\n", "")
         require(base64.matches(normalized) && normalized.length % 4 != 1)

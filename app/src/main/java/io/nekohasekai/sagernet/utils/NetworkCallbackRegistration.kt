@@ -7,8 +7,6 @@ internal class NetworkCallbackRegistration(
 ) {
     private var registered = false
     private var cleanupPending = false
-    @Volatile var fallback = false
-        private set
 
     fun start() {
         if (cleanupPending) stop()
@@ -16,9 +14,7 @@ internal class NetworkCallbackRegistration(
         try {
             register()
             registered = true
-            fallback = false
         } catch (e: Exception) {
-            fallback = true
             warning(e)
         }
     }
@@ -37,7 +33,6 @@ internal class NetworkCallbackRegistration(
         } catch (e: Exception) {
             // Retain ownership until cleanup can be retried; do not register a duplicate callback.
             cleanupPending = true
-            fallback = true
             warning(e)
         }
     }

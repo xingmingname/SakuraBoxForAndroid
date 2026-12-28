@@ -16,11 +16,14 @@ import moe.matsuri.nb4a.utils.SafeYaml
 import org.yaml.snakeyaml.error.YAMLException
 
 @Suppress("UNCHECKED_CAST")
-internal suspend fun parseClashSubscription(text: String): List<AbstractBean>? {
+internal suspend fun parseClashSubscription(
+    text: String,
+    onUnsupported: (String) -> Unit = {},
+): List<AbstractBean>? {
     val yaml = try {
         runInterruptible(Dispatchers.Default) { SafeYaml.loadMap(text) }
     } catch (e: YAMLException) {
-        Logs.w(e)
+        Logs.w("Clash YAML parsing failed (${e.javaClass.simpleName})")
         return null
     }
 
@@ -30,9 +33,20 @@ internal suspend fun parseClashSubscription(text: String): List<AbstractBean>? {
         ?: error(app.getString(R.string.no_proxies_found_in_file))
     ImportLimits.checkNodeCount(yamlProxies.size.toLong())
     val proxies = mutableListOf<AbstractBean>()
+    var skippedSnell = 0
     for (proxy in yamlProxies) {
         currentCoroutineContext().ensureActive()
-        mapClashProxy(proxy)?.let(proxies::add)
+        val mapped = mapClashProxy(proxy)
+        if (mapped != null) proxies.add(mapped)
+        else if (proxy["type"] == "snell") {
+            skippedSnell++
+            onUnsupported(proxy["name"]?.toString().orEmpty())
+        }
+    }
+    if (skippedSnell > 0) {
+        // Keep mixed feeds usable, but never apply an empty replacement for unsupported versions.
+        require(proxies.isNotEmpty()) { "Snell YAML requires version 4 or 6" }
+        Logs.w("Skipped $skippedSnell Snell entries without a supported version (4 or 6)")
     }
 
     // Fill Bean defaults before deriving Clash TLS defaults from the imported fields.

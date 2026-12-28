@@ -9,7 +9,7 @@ import io.nekohasekai.sagernet.ktx.Logs
 import java.util.UUID
 
 internal const val DASHBOARD_HOUR_MS = 3_600_000L
-internal const val DASHBOARD_DAY_HOURS = 24L
+private const val DASHBOARD_DAY_HOURS = 24L
 private const val RETAINED_HOURS = 35 * DASHBOARD_DAY_HOURS
 
 internal fun dashboardHour(timeMs: Long): Long = timeMs.floorDiv(DASHBOARD_HOUR_MS)
@@ -17,7 +17,7 @@ internal fun dashboardHour(timeMs: Long): Long = timeMs.floorDiv(DASHBOARD_HOUR_
 internal data class DashboardHistory(
     val total: TrafficTotals?,
     val firstHour: Long?,
-    val buckets: List<TrafficTotals?>,
+    val interval: TrafficTotals?,
 )
 
 internal data class DashboardHistoryBatch(
@@ -71,14 +71,13 @@ internal object DashboardTrafficHistory {
         }
     }
 
-    // A single read transaction keeps lifetime totals and the plotted interval consistent.
+    // A single read transaction keeps lifetime totals and the selected interval consistent.
     fun read(nowMs: Long, days: Int): DashboardHistory {
         require(days == 1 || days == 7 || days == 30)
         val currentHour = dashboardHour(nowMs)
         val today = currentHour.floorDiv(DASHBOARD_DAY_HOURS) * DASHBOARD_DAY_HOURS
         val start = today - (days - 1L) * DASHBOARD_DAY_HOURS
-        val step = if (days == 1) 1L else DASHBOARD_DAY_HOURS
-        val points = MutableList<TrafficTotals?>(if (days == 1) 24 else days) { null }
+        var interval: TrafficTotals? = null
         var total: TrafficTotals? = null
         var first: Long? = null
         database.readableDatabase.rawQuery(
@@ -92,13 +91,12 @@ internal object DashboardTrafficHistory {
                     first = cursor.getLong(2)
                 }
                 if (!cursor.isNull(3)) {
-                    val index = ((cursor.getLong(3) - start) / step).toInt()
-                    points[index] = (points[index] ?: TrafficTotals()) +
-                        TrafficTotals(cursor.getLong(4), cursor.getLong(5))
+                    val bytes = TrafficTotals(cursor.getLong(4), cursor.getLong(5))
+                    interval = interval?.plus(bytes) ?: bytes
                 }
             }
         }
-        return DashboardHistory(total, first, points)
+        return DashboardHistory(total, first, interval)
     }
 
     private class Database(context: Context) : SQLiteOpenHelper(context, "dashboard-traffic.db", null, 1) {

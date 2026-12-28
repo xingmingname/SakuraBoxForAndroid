@@ -7,6 +7,7 @@ import com.esotericsoftware.kryo.io.ByteBufferOutput;
 
 import org.jetbrains.annotations.NotNull;
 
+import java.io.ByteArrayOutputStream;
 import java.util.Arrays;
 
 import io.nekohasekai.sagernet.ktx.NetsKt;
@@ -82,15 +83,16 @@ public abstract class AbstractBean extends Serializable {
         if (jsonLegacyMask == null) jsonLegacyMask = 0;
     }
 
-
-    private transient boolean serializeWithoutName;
-
     @Override
     public void serializeToBuffer(@NonNull ByteBufferOutput output) {
+        writeTo(output, true);
+    }
+
+    private void writeTo(ByteBufferOutput output, boolean includeName) {
         serialize(output);
 
         output.writeInt(3);
-        if (!serializeWithoutName) {
+        if (includeName) {
             output.writeString(name);
         }
         output.writeString(customOutboundJson);
@@ -130,28 +132,25 @@ public abstract class AbstractBean extends Serializable {
     @Override
     public abstract AbstractBean clone();
 
+    // Equality ignores the display name without changing concurrent Room or Parcel writes.
+    private byte[] comparisonBytes() {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ByteBufferOutput buffer = new ByteBufferOutput(bytes)) {
+            writeTo(buffer, false);
+        }
+        return bytes.toByteArray();
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
-        try {
-            serializeWithoutName = true;
-            ((AbstractBean) o).serializeWithoutName = true;
-            return Arrays.equals(KryoConverters.serialize(this), KryoConverters.serialize((AbstractBean) o));
-        } finally {
-            serializeWithoutName = false;
-            ((AbstractBean) o).serializeWithoutName = false;
-        }
+        return Arrays.equals(comparisonBytes(), ((AbstractBean) o).comparisonBytes());
     }
 
     @Override
     public int hashCode() {
-        try {
-            serializeWithoutName = true;
-            return Arrays.hashCode(KryoConverters.serialize(this));
-        } finally {
-            serializeWithoutName = false;
-        }
+        return Arrays.hashCode(comparisonBytes());
     }
 
     @NotNull

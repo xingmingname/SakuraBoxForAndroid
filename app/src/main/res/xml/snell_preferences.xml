@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+    <EditTextPreference
+        app:key="profileName"
+        app:icon="@drawable/ic_social_emoji_symbols"
+        app:title="@string/profile_name"
+        app:useSimpleSummaryProvider="true" />
+
+    <PreferenceCategory app:title="@string/proxy_cat">
+        <EditTextPreference
+            app:key="serverAddress"
+            app:icon="@drawable/ic_hardware_router"
+            app:title="@string/server_address"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:key="serverPort"
+            app:icon="@drawable/ic_maps_directions_boat"
+            app:title="@string/server_port"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:key="snell.version"
+            app:icon="@drawable/ic_baseline_update_24"
+            app:title="@string/protocol_version"
+            app:entries="@array/snell_versions"
+            app:entryValues="@array/snell_versions"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:key="snell.psk"
+            app:icon="@drawable/ic_settings_password"
+            app:title="@string/snell_psk"
+            app:dialogLayout="@layout/layout_password_dialog" />
+        <EditTextPreference
+            app:key="snell.userkey"
+            app:icon="@drawable/ic_baseline_vpn_key_24"
+            app:title="@string/snell_userkey"
+            app:dialogMessage="@string/snell_userkey_hint"
+            app:dialogLayout="@layout/layout_password_dialog" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/snell_name">
+        <SwitchPreference
+            app:key="snell.reuse"
+            app:icon="@drawable/ic_baseline_refresh_24"
+            app:title="@string/snell_reuse"
+            app:summary="@string/snell_reuse_hint" />
+        <ListPreference
+            app:key="serverNetwork"
+            app:icon="@drawable/ic_baseline_compare_arrows_24"
+            app:title="@string/network"
+            app:entries="@array/snell_network_entries"
+            app:entryValues="@array/snell_network_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:key="snell.obfsMode"
+            app:icon="@drawable/ic_baseline_texture_24"
+            app:title="@string/snell_obfs_mode"
+            app:entries="@array/snell_obfs_entries"
+            app:entryValues="@array/snell_obfs_values"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:key="snell.obfsHost"
+            app:icon="@drawable/ic_action_dns"
+            app:title="@string/snell_obfs_host"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:key="snell.mode"
+            app:icon="@drawable/ic_baseline_layers_24"
+            app:title="@string/snell_mode"
+            app:entries="@array/snell_modes"
+            app:entryValues="@array/snell_modes"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+</PreferenceScreen>

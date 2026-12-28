@@ -4,6 +4,7 @@ import android.widget.Toast
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.database.RuleEntity
+import io.nekohasekai.sagernet.ktx.runOnMainDispatcher
 import io.nekohasekai.sagernet.utils.PackageCache
 import moe.matsuri.nb4a.SingBoxOptions.DNSRule_DefaultOptions
 import moe.matsuri.nb4a.SingBoxOptions.RouteOptions
@@ -26,27 +27,24 @@ internal fun appendUserRoutingRules(
     remoteDnsStrategy: String?,
     fakeDnsPolicy: String?,
 ) {
+    val installedUids by lazy(LazyThreadSafetyMode.NONE, PackageCache::installedPackageUids)
     for (rule in savedRules) {
-        if (rule.packages.isNotEmpty()) {
-            PackageCache.awaitLoadSync()
-        }
-        val uidList = rule.packages.map {
-            if (!isVpn) {
+        if (!isVpn && rule.packages.isNotEmpty()) {
+            runOnMainDispatcher {
                 Toast.makeText(
                     SagerNet.application,
                     SagerNet.application.getString(R.string.route_need_vpn, rule.displayName()),
-                    Toast.LENGTH_SHORT
+                    Toast.LENGTH_SHORT,
                 ).show()
             }
-            PackageCache[it]?.takeIf { uid -> uid >= 1000 }
-        }.toHashSet().filterNotNull()
+        }
+        val uidList = if (rule.packages.isEmpty()) emptyList() else resolveRouteUids(rule.packages, installedUids)
+        // A package-constrained rule cannot match when none of its packages resolve.
+        if (rule.packages.isNotEmpty() && uidList.isEmpty()) continue
         val ruleSets = mutableListOf<RuleSet>()
 
         val ruleObj = Rule_DefaultOptions().apply {
-            if (uidList.isNotEmpty()) {
-                PackageCache.awaitLoadSync()
-                user_id = uidList
-            }
+            if (uidList.isNotEmpty()) user_id = uidList
             var domainList: List<String>? = null
             if (rule.domains.isNotBlank()) {
                 domainList = rule.domains.listByLineOrComma()
@@ -59,26 +57,14 @@ internal fun appendUserRoutingRules(
             if (rule_set != null) generateRuleSet(rule_set, ruleSets)
 
             if (rule.port.isNotBlank()) {
-                port = mutableListOf<Int>()
-                port_range = mutableListOf<String>()
-                rule.port.listByLineOrComma().map {
-                    if (it.contains(":")) {
-                        port_range.add(it)
-                    } else {
-                        it.toIntOrNull()?.apply { port.add(this) }
-                    }
-                }
+                val (ports, ranges) = parseRoutePorts(rule.port)
+                port = ports
+                port_range = ranges
             }
             if (rule.sourcePort.isNotBlank()) {
-                source_port = mutableListOf<Int>()
-                source_port_range = mutableListOf<String>()
-                rule.sourcePort.listByLineOrComma().map {
-                    if (it.contains(":")) {
-                        source_port_range.add(it)
-                    } else {
-                        it.toIntOrNull()?.apply { source_port.add(this) }
-                    }
-                }
+                val (ports, ranges) = parseRoutePorts(rule.sourcePort)
+                source_port = ports
+                source_port_range = ranges
             }
             if (rule.network.isNotBlank()) {
                 network = listOf(rule.network)
@@ -134,11 +120,13 @@ internal fun appendUserRoutingRules(
 
         if (!ruleObj.checkEmpty()) {
             if (ruleObj.outbound.isNullOrBlank()) {
-                Toast.makeText(
-                    SagerNet.application,
-                    "Warning: " + rule.displayName() + ": A non-existent outbound was specified.",
-                    Toast.LENGTH_LONG
-                ).show()
+                runOnMainDispatcher {
+                    Toast.makeText(
+                        SagerNet.application,
+                        "Warning: " + rule.displayName() + ": A non-existent outbound was specified.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             } else {
                 // block 改用新的写法
                 if (ruleObj.outbound == TAG_BLOCK) {
@@ -155,4 +143,18 @@ internal fun appendUserRoutingRules(
     if (route.rule_set != null) {
         route.rule_set = route.rule_set.distinctBy { it.tag }
     }
+}
+
+/** Preserve one captured installation snapshot and Android's complete multi-user UID. */
+internal fun resolveRouteUids(packages: Set<String>, installedUids: Map<String, Int>): List<Int> =
+    packages.map { installedUids[it]?.takeIf { uid -> uid >= 1000 } }.toHashSet().filterNotNull()
+
+private fun parseRoutePorts(value: String): Pair<List<Int>, List<String>> {
+    val ports = mutableListOf<Int>()
+    val ranges = mutableListOf<String>()
+    for (item in value.listByLineOrComma()) {
+        if (':' in item) ranges.add(item)
+        else item.toIntOrNull()?.let(ports::add)
+    }
+    return ports to ranges
 }

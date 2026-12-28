@@ -6,6 +6,8 @@ import io.nekohasekai.sagernet.fmt.nakis.NakisBean
 import io.nekohasekai.sagernet.fmt.nakis.NakisOptions
 import io.nekohasekai.sagernet.fmt.shadowsocks.ShadowsocksBean
 import io.nekohasekai.sagernet.fmt.shadowsocks.buildSingBoxOutboundShadowsocksBean
+import io.nekohasekai.sagernet.fmt.snell.SnellBean
+import io.nekohasekai.sagernet.fmt.snell.SnellOptions
 import io.nekohasekai.sagernet.fmt.socks.SOCKSBean
 import io.nekohasekai.sagernet.fmt.socks.buildSingBoxOutboundSocksBean
 import io.nekohasekai.sagernet.fmt.ssh.SSHBean
@@ -41,6 +43,9 @@ internal fun buildNativeProfileOptions(bean: AbstractBean, tag: String): SingBox
 
     is TuicBean ->
         buildSingBoxOutboundTuicBean(bean)
+
+    is SnellBean ->
+        SnellOptions.buildOutbound(bean)
 
     is SOCKSBean ->
         buildSingBoxOutboundSocksBean(bean)

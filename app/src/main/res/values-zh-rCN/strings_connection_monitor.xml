@@ -3,7 +3,6 @@
     <string name="menu_connections">仪表盘</string>
     <string name="monitor_active_count">活动连接数</string>
     <string name="monitor_memory">内存占用</string>
-    <string name="monitor_memory_scope">核心后台进程 RSS 包含该进程的 Java 和 Native 内存 并非整个应用总内存</string>
     <string name="monitor_disconnected">未连接</string>
     <string name="monitor_unavailable">不可用</string>
     <string name="monitor_unknown">未知</string>

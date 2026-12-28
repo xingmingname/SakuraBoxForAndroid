@@ -166,6 +166,8 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
         finish()
     }
 
+    protected open fun validationError(bean: T): String? = null
+
     open suspend fun saveAndExit() {
         currentCoroutineContext().ensureActive()
         if (discardingChanges || isFinishing || isDestroyed) return
@@ -185,6 +187,12 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
 
         currentCoroutineContext().ensureActive()
         if (discardingChanges || isFinishing || isDestroyed) return
+        validationError(edited)?.let { message ->
+            onMainDispatcher {
+                Toast.makeText(this@ProfileSettingsActivity, message, Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         val editingId = DataStore.editingId
         if (editingId == 0L) {
             val editingGroup = DataStore.editingGroup

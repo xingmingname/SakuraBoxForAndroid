@@ -3,7 +3,6 @@
     <string name="menu_connections">Dashboard</string>
     <string name="monitor_active_count">Active connections</string>
     <string name="monitor_memory">Memory usage</string>
-    <string name="monitor_memory_scope">Core background process RSS including Java and native memory in that process  Not total application memory</string>
     <string name="monitor_disconnected">Not connected</string>
     <string name="monitor_unavailable">Unavailable</string>
     <string name="monitor_unknown">Unknown</string>

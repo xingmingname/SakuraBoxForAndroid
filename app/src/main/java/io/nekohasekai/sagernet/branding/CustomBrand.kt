@@ -34,7 +34,7 @@ internal data class CustomBrand(
 }
 
 internal data class BrandAppearance(val theme: BrandTheme, val custom: CustomBrand? = null) {
-    fun tileTitle(context: Context) = custom?.tileTitle?.ifBlank { null } ?: context.getString(theme.label)
+    fun tileTitle(context: Context) = custom?.tileTitle?.ifBlank { null } ?: context.getString(R.string.app_name)
 
     fun showLogo(view: ImageView) {
         val logo = custom?.appIcon

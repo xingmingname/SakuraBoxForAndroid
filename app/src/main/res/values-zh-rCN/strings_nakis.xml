@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="nakis_key">密钥（Key）</string>
+    <string name="nakis_key_help">填写服务端提供的 Base64 密钥，解码后为 32 字节。</string>
+    <string name="nakis_security_mode">安全模式</string>
+    <string name="nakis_default_tls">默认（TLS 1.3）</string>
+    <string name="nakis_enc">ENC</string>
+    <string name="nakis_doh">DNS over HTTPS</string>
+    <string name="nakis_max_carriers">NMUX 最大载波连接数</string>
+    <string name="nakis_max_streams">每条连接的最大流数</string>
+    <string name="nakis_window">流初始窗口（字节）</string>
+    <string name="nakis_max_window">流最大窗口（字节）</string>
     <string name="nakis_uuid">UUID</string>
     <string name="nakis_security">传输安全</string>
     <string name="nakis_tls">TLS</string>
@@ -25,11 +35,6 @@
     <string name="nakis_shape_up">上行整形区间</string>
     <string name="nakis_shape_wait">整形超时</string>
     <string name="nakis_congestion">TCP 拥塞控制</string>
-    <string name="nakis_pool_limits">最少空闲隧道数为 1–1024。最多空闲隧道数至少比最少值大 1，且不超过 4096。</string>
-    <string name="nakis_race_scope">配置了多个服务器地址且没有可用空闲隧道时生效。</string>
-    <string name="nakis_keepalive_scope">适用于 Nakis 直接建立的 TCP 套接字。使用链式代理时，由下层出站管理其 TCP 套接字。</string>
-    <string name="nakis_congestion_scope">适用于支持所选算法的 Linux 内核上的直拨 TCP 套接字。算法不可用时使用系统默认值。</string>
     <string name="nakis_half_close_timeout">TCP 半关闭空闲超时</string>
     <string name="nakis_udp_jitter">UDP 时序扰动</string>
-    <string name="nakis_udp_jitter_help">仅适用于 UDP over TCP。输入 0s 可关闭时序扰动，最大 200ms。</string>
 </resources>

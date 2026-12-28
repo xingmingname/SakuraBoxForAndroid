@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appearance_title">Appearance and themes</string>
+    <string name="appearance_light">Light theme</string>
+    <string name="appearance_dark">Dark theme</string>
+    <string name="appearance_follow_system">Follow system light or dark mode</string>
+    <string name="appearance_day_theme">Day theme</string>
+    <string name="appearance_night_theme">Night theme</string>
+    <string name="appearance_assignment">%1$s · %2$s</string>
+    <string name="appearance_current_theme">Current theme</string>
+    <string name="appearance_actions">Options for %1$s</string>
+    <string name="appearance_launcher_icon">Launcher icon</string>
+    <string name="launcher_icon_failure">Could not change the launcher icon. Try again.</string>
+    <string name="appearance_create">New theme</string>
+    <string name="appearance_editor">Edit appearance</string>
+    <string name="appearance_name">Theme name</string>
+    <string name="appearance_dark_base">Dark base colors</string>
+    <string name="appearance_accent">Accent color (#RRGGBB, optional)</string>
+    <string name="appearance_shade">Background overlay</string>
+    <string name="appearance_blur">Background blur</string>
+    <string name="appearance_opacity">Surface opacity</string>
+    <string name="appearance_pick_background">Choose background image</string>
+    <string name="appearance_remove_background">Remove background image</string>
+    <string name="appearance_apply">Apply</string>
+    <string name="appearance_edit">Edit</string>
+    <string name="appearance_copy">Copy</string>
+    <string name="appearance_copy_name">%1$s copy</string>
+    <string name="appearance_rename">Rename</string>
+    <string name="appearance_delete">Delete</string>
+    <string name="appearance_delete_confirm">Delete the theme %1$s?</string>
+    <string name="appearance_import">Import theme</string>
+    <string name="appearance_export">Export theme</string>
+    <string name="appearance_save">Save theme</string>
+    <string name="appearance_load_failed">Could not load the appearance theme.</string>
+    <string name="appearance_save_failed">Could not save the appearance theme.</string>
+    <string name="appearance_import_failed">Could not import this theme package.</string>
+    <string name="appearance_export_failed">Could not export this theme package.</string>
+    <string name="appearance_image_failed">Could not load this image.</string>
+    <string name="appearance_document_unavailable">No file picker is available.</string>
+    <string name="appearance_name_required">Enter a theme name.</string>
+    <string name="appearance_invalid_accent">Use the #RRGGBB color format.</string>
+    <string name="appearance_neko">NekoBox Classic</string>
+    <string name="appearance_starter">Custom theme %1$d</string>
+    <string name="appearance_reset">Reset appearance</string>
+    <string name="appearance_launcher_pending">Appearance saved. The launcher icon will be retried on the next app start.</string>
+</resources>

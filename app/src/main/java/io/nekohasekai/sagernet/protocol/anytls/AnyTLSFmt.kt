@@ -95,10 +95,12 @@ fun importAnyTLSOutbound(json: String): AnyTLSBean? {
     val tlsRemaining = remaining.getAsJsonObject("tls")
     listOf("enabled", "server_name", "insecure", "alpn", "certificate").forEach { tlsRemaining.remove(it) }
     for (key in listOf("utls", "ech")) {
-        val source = tls.get(key)
-        if (source?.isJsonObject != true || source.asJsonObject.get("enabled")?.asBoolean != true) continue
+        val source = tls.get(key) ?: continue
+        if (!source.isJsonObject) return null
         val obj = source.asJsonObject
-        if (!obj["enabled"].isJsonPrimitive || !obj["enabled"].asJsonPrimitive.isBoolean) return null
+        val enabled = obj.get("enabled") ?: continue
+        if (!enabled.isJsonPrimitive || !enabled.asJsonPrimitive.isBoolean) return null
+        if (!enabled.asBoolean) continue
         val rest = tlsRemaining.getAsJsonObject(key)
         if (key == "utls") {
             if (!stringsValid(obj, listOf("fingerprint"))) return null
@@ -143,7 +145,7 @@ fun AnyTLSBean.toUri(): String {
 fun parseAnytls(url: String): AnyTLSBean {
     // https://github.com/anytls/anytls-go/blob/main/docs/uri_scheme.md
     val link = url.replace("anytls://", "https://").toHttpUrlOrNull() ?: error(
-        "invalid anytls link $url"
+        "invalid anytls link"
     )
     return AnyTLSBean().apply {
         serverAddress = link.host

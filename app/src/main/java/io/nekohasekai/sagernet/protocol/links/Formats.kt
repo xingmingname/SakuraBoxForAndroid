@@ -7,6 +7,7 @@ import io.nekohasekai.sagernet.fmt.http.parseHttp
 import io.nekohasekai.sagernet.fmt.hysteria.parseHysteria1
 import io.nekohasekai.sagernet.fmt.hysteria.parseHysteria2
 import io.nekohasekai.sagernet.fmt.naive.parseNaive
+import io.nekohasekai.sagernet.fmt.nakis.NakisImportException
 import io.nekohasekai.sagernet.fmt.nakis.NakisShareLink
 import io.nekohasekai.sagernet.fmt.parseUniversal
 import io.nekohasekai.sagernet.fmt.shadowsocks.parseShadowsocks
@@ -70,17 +71,8 @@ fun isJsonObjectValid(j: Any): Boolean {
     return true
 }
 
-// wtf hutool
 fun JSONObject.getStr(name: String): String? {
-    val obj = this.opt(name) ?: return null
-    if (obj is String) {
-        if (obj.isBlank()) {
-            return null
-        }
-        return obj
-    } else {
-        return null
-    }
+    return (opt(name) as? String)?.takeIf { it.isNotBlank() }
 }
 
 fun JSONObject.getBool(name: String): Boolean? {
@@ -92,7 +84,6 @@ fun JSONObject.getBool(name: String): Boolean? {
 }
 
 
-// 重名了喵
 fun JSONObject.getIntNya(name: String): Int? {
     return try {
         getInt(name)
@@ -110,176 +101,88 @@ fun String.decodeBase64UrlSafe(): String {
 
 class SubscriptionFoundException(val link: String) : RuntimeException()
 
-suspend fun parseProxies(text: String): List<AbstractBean> {
+private val httpShareLink = Regex("(http|https)://.*")
+
+// Keep secrets out of diagnostics, but let cancellation and input limits reach the caller.
+private inline fun decodeLink(label: String, decode: () -> AbstractBean): AbstractBean? = try {
+    decode()
+} catch (error: Exception) {
+    if (error is ImportLimits.InputLimitException || error is InterruptedIOException ||
+        error is CancellationException
+    ) throw error
+    Logs.w("Invalid or unsupported $label share link")
+    null
+}
+
+private fun String.parseShareLink(): AbstractBean? = when {
+    startsWith("clash://install-config?") || startsWith("sn://subscription?") ->
+        throw SubscriptionFoundException(this)
+    startsWith("sn://") -> decodeLink("universal") { parseUniversal(this) }
+    startsWith(NakisShareLink.PREFIX, ignoreCase = true) -> decodeLink("Nakis") { NakisShareLink.parse(this) }
+    startsWith("sudoku://", ignoreCase = true) -> decodeLink("Sudoku") { SudokuShareLink.parse(this) }
+    startsWith("socks://") || startsWith("socks4://") || startsWith("socks4a://") ||
+        startsWith("socks5://") -> decodeLink("SOCKS") { parseSOCKS(this) }
+    matches(httpShareLink) -> decodeLink("HTTP") { parseHttp(this) } ?: run {
+        val clashUrl = HttpUrl.Builder()
+            .scheme("https")
+            .host("install-config")
+            .addQueryParameter("url", this)
+            .build()
+            .toString()
+            .replaceFirst("https://", "clash://")
+        throw SubscriptionFoundException(clashUrl)
+    }
+    startsWith("vmess://") || startsWith("vless://") -> decodeLink("V2Ray") { parseV2Ray(this) }
+    startsWith("trojan://") -> decodeLink("Trojan") { parseTrojan(this) }
+    startsWith("trojan-go://") -> decodeLink("Trojan-Go") { parseTrojanGo(this) }
+    startsWith("ss://") -> decodeLink("Shadowsocks") { parseShadowsocks(this) }
+    startsWith("naive+") -> decodeLink("Naive") { parseNaive(this) }
+    startsWith("hysteria://") -> decodeLink("Hysteria") { parseHysteria1(this) }
+    startsWith("hysteria2://") || startsWith("hy2://") -> decodeLink("Hysteria2") { parseHysteria2(this) }
+    startsWith("tuic://") -> decodeLink("TUIC") { parseTuic(this) }
+    startsWith("anytls://") -> decodeLink("AnyTLS") { parseAnytls(this) }
+    else -> null
+}
+
+suspend fun parseProxies(text: String, rejectInvalidNakis: Boolean = false): List<AbstractBean> {
     ImportLimits.checkText(text)
-    val links = text.lineSequence().flatMap { it.trim().splitToSequence(' ', '\t') }.filter { it.isNotEmpty() }
-    val linksByLine = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }
+    val lines = text.removePrefix("\uFEFF").lineSequence().map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith('#') }
+    val context = currentCoroutineContext()
     var candidates = 0
-
-    val entities = ArrayList<AbstractBean>()
-    val entitiesByLine = ArrayList<AbstractBean>()
-
-    fun String.parseLink(entities: ArrayList<AbstractBean>) {
-        if (startsWith("clash://install-config?") || startsWith("sn://subscription?")) {
-            throw SubscriptionFoundException(this)
+    fun parse(links: Sequence<String>): Pair<List<AbstractBean>, Boolean> {
+        val nodes = ArrayList<AbstractBean>()
+        var invalidNakis = false
+        for (link in links) {
+            context.ensureActive()
+            if (++candidates > ImportLimits.MAX_CANDIDATES) {
+                throw ImportLimits.InputLimitException("Configuration exceeds candidate count limit")
+            }
+            val bean = link.parseShareLink()
+            if (bean != null) nodes.add(bean)
+            else if (link.startsWith(NakisShareLink.PREFIX, ignoreCase = true)) invalidNakis = true
+            ImportLimits.checkNodeCount(nodes.size.toLong())
         }
-
-        if (startsWith("sn://")) {
-            Logs.d("Try parse universal link: $this")
-            runCatching {
-                entities.add(parseUniversal(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith(NakisShareLink.PREFIX, ignoreCase = true)) {
-            runCatching {
-                entities.add(NakisShareLink.parse(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w("Invalid or unsupported Nakis share link")
-            }
-        } else if (startsWith("sudoku://", ignoreCase = true)) {
-            runCatching {
-                entities.add(SudokuShareLink.parse(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                // Do not log the link or decoded key material.
-                Logs.w("Invalid or unsupported Sudoku share link")
-            }
-        } else if (startsWith("socks://") || startsWith("socks4://") || startsWith("socks4a://") || startsWith(
-                "socks5://"
-            )
-        ) {
-            Logs.d("Try parse socks link: $this")
-            runCatching {
-                entities.add(parseSOCKS(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (matches("(http|https)://.*".toRegex())) {
-            Logs.d("Try parse http link: $this")
-            runCatching {
-                entities.add(parseHttp(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-                val clashUrl = HttpUrl.Builder()
-                    .scheme("https")
-                    .host("install-config")
-                    .addQueryParameter("url", this)
-                    .build()
-                    .toString()
-                    .replaceFirst("https://", "clash://")
-                throw (SubscriptionFoundException(clashUrl))
-            }
-        } else if (startsWith("vmess://")) {
-            Logs.d("Try parse v2ray link: $this")
-            runCatching {
-                entities.add(parseV2Ray(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith("vless://")) {
-            Logs.d("Try parse vless link: $this")
-            runCatching {
-                entities.add(parseV2Ray(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith("trojan://")) {
-            Logs.d("Try parse trojan link: $this")
-            runCatching {
-                entities.add(parseTrojan(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith("trojan-go://")) {
-            Logs.d("Try parse trojan-go link: $this")
-            runCatching {
-                entities.add(parseTrojanGo(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith("ss://")) {
-            Logs.d("Try parse shadowsocks link: $this")
-            runCatching {
-                entities.add(parseShadowsocks(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith("naive+")) {
-            Logs.d("Try parse naive link: $this")
-            runCatching {
-                entities.add(parseNaive(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith("hysteria://")) {
-            Logs.d("Try parse hysteria1 link: $this")
-            runCatching {
-                entities.add(parseHysteria1(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith("hysteria2://") || startsWith("hy2://")) {
-            Logs.d("Try parse hysteria2 link: $this")
-            runCatching {
-                entities.add(parseHysteria2(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith("tuic://")) {
-            Logs.d("Try parse TUIC link: $this")
-            runCatching {
-                entities.add(parseTuic(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        } else if (startsWith("anytls://")) {
-            Logs.d("Try parse anytls link: $this")
-            runCatching {
-                entities.add(parseAnytls(this))
-            }.onFailure {
-                if (it is ImportLimits.InputLimitException || it is InterruptedIOException || it is CancellationException) throw it
-                Logs.w(it)
-            }
-        }
+        return nodes to invalidNakis
     }
 
-    for (link in links) {
-        currentCoroutineContext().ensureActive()
-        if (++candidates > ImportLimits.MAX_CANDIDATES) throw ImportLimits.InputLimitException("Configuration exceeds candidate count limit")
-        link.parseLink(entities)
-        ImportLimits.checkNodeCount(entities.size.toLong())
+    // Spaces can separate URLs or belong to a display name. Prefer whole lines on a tie.
+    var splitNeeded = false
+    val tokens = parse(lines.flatMap { line ->
+        if (' ' in line || '\t' in line) {
+            splitNeeded = true
+            line.splitToSequence(' ', '\t').filter { it.isNotEmpty() }
+        } else sequenceOf(line)
+    })
+    // Keep the same two-pass candidate budget even if both tokenizations are identical.
+    if (!splitNeeded && candidates > ImportLimits.MAX_CANDIDATES / 2) {
+        throw ImportLimits.InputLimitException("Configuration exceeds candidate count limit")
     }
-    for (link in linksByLine) {
-        currentCoroutineContext().ensureActive()
-        if (++candidates > ImportLimits.MAX_CANDIDATES) throw ImportLimits.InputLimitException("Configuration exceeds candidate count limit")
-        link.parseLink(entitiesByLine)
-        ImportLimits.checkNodeCount(entitiesByLine.size.toLong())
-    }
-//    var isBadLink = false
-    if (entities.onEach { it.initializeDefaultValues() }.size == entitiesByLine.onEach { it.initializeDefaultValues() }.size) run test@{
-        entities.forEachIndexed { index, bean ->
-            val lineBean = entitiesByLine[index]
-            if (bean == lineBean && bean.displayName() != lineBean.displayName()) {
-//                isBadLink = true
-                return@test
-            }
-        }
-    }
-    return if (entities.size > entitiesByLine.size) entities else entitiesByLine
+    val byLine = if (splitNeeded) parse(lines) else tokens
+    val (nodes, invalidNakis) = if (tokens.first.size > byLine.first.size) tokens else byLine
+    // A partial subscription would turn a rejected replacement into a database deletion.
+    if (rejectInvalidNakis && invalidNakis) throw NakisImportException()
+    return nodes.onEach { it.initializeDefaultValues() }
 }
 
 fun <T : Serializable> T.applyDefaultValues(): T {

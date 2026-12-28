@@ -2,6 +2,8 @@ package io.nekohasekai.sagernet.fmt
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import moe.matsuri.nb4a.SingBoxOptions.ClashAPIOptions
+import moe.matsuri.nb4a.SingBoxOptions.ExperimentalOptions
 import moe.matsuri.nb4a.utils.ClashApiSecretStore
 
 /** Applied after overrides, including complete custom JSON. Export/test never
@@ -36,4 +38,14 @@ internal fun secureClashApiConfig(
     api.addProperty("secret", secret)
     activate?.invoke(controller, secret)
     return Gson().toJson(root)
+}
+
+internal fun buildGeneratedExperimentalOptions(enabled: Boolean): ExperimentalOptions? {
+    if (!enabled) return null
+    return ExperimentalOptions().apply {
+        clash_api = ClashAPIOptions().apply {
+            external_controller = "127.0.0.1:9090"
+            external_ui = "../files/yacd"
+        }
+    }
 }

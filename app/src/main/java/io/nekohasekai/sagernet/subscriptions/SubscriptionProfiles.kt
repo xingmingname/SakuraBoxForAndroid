@@ -10,16 +10,14 @@ import moe.matsuri.nb4a.utils.ImportLimits
 internal suspend fun normalizeSubscriptionNames(proxies: List<AbstractBean>): List<AbstractBean> {
     currentCoroutineContext().ensureActive()
     ImportLimits.checkNodeCount(proxies.size.toLong())
-    val proxiesMap = LinkedHashMap<String, AbstractBean>()
     val names = ImportLimits.Names()
     for (proxy in proxies) {
         currentCoroutineContext().ensureActive()
         val original = proxy.displayName()
         val name = names.allocate(original)
         if (name != original) proxy.name = name
-        proxiesMap[name] = proxy
     }
-    return proxiesMap.values.toList()
+    return proxies
 }
 
 internal suspend fun deduplicateSubscriptionProfiles(
@@ -27,27 +25,22 @@ internal suspend fun deduplicateSubscriptionProfiles(
 ): Pair<List<AbstractBean>, List<String>> {
     val duplicate = ArrayList<String>()
     Logs.d("Before deduplication: ${proxies.size}")
-    val uniqueProxies = LinkedHashSet<Protocols.Deduplication>()
-    val uniqueNames = HashMap<Protocols.Deduplication, String>()
-    val uniqueIndexes = HashMap<Protocols.Deduplication, Int>()
-    for (_proxy in proxies) {
+    val unique = ArrayList<AbstractBean>()
+    val firstIndex = HashMap<Protocols.Deduplication, Int>()
+    val reported = HashSet<Int>()
+    for (bean in proxies) {
         currentCoroutineContext().ensureActive()
-        val proxy = Protocols.Deduplication(_proxy, _proxy.javaClass.toString())
-        if (!uniqueProxies.add(proxy)) {
-            val index = uniqueIndexes.getValue(proxy)
-            if (uniqueNames.containsKey(proxy)) {
-                val name = uniqueNames[proxy]!!.replace(" ($index)", "")
-                if (name.isNotBlank()) {
-                    duplicate.add("$name ($index)")
-                    uniqueNames[proxy] = ""
-                }
-            }
-            duplicate.add(_proxy.displayName() + " ($index)")
-        } else {
-            uniqueIndexes[proxy] = uniqueProxies.size - 1
-            uniqueNames[proxy] = _proxy.displayName()
+        val key = Protocols.Deduplication(bean, bean.javaClass.toString())
+        val index = firstIndex.getOrPut(key) { unique.size }
+        if (index == unique.size) {
+            unique.add(bean)
+            continue
         }
+        if (reported.add(index)) {
+            val name = unique[index].displayName().replace(" ($index)", "")
+            if (name.isNotBlank()) duplicate.add("$name ($index)")
+        }
+        duplicate.add("${bean.displayName()} ($index)")
     }
-    uniqueProxies.retainAll(uniqueNames.keys)
-    return uniqueProxies.toList().map { it.bean } to duplicate
+    return unique to duplicate
 }

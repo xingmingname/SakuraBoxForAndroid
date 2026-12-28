@@ -5,20 +5,17 @@ import android.os.RemoteCallbackList
 import android.os.RemoteException
 import io.nekohasekai.sagernet.aidl.ISagerNetService
 import io.nekohasekai.sagernet.aidl.ISagerNetServiceCallback
+import io.nekohasekai.sagernet.aidl.IUrlTestCallback
 import io.nekohasekai.sagernet.bg.BaseService.Data
 import io.nekohasekai.sagernet.bg.BaseService.State
 import io.nekohasekai.sagernet.bg.proto.TrafficPersistence
-import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.ktx.Logs
-import io.nekohasekai.sagernet.ktx.readableMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import libcore.Libcore
-import moe.matsuri.nb4a.Protocols
 
 internal class ServiceBinder(@Volatile private var data: Data? = null) : ISagerNetService.Stub(), CoroutineScope,
     AutoCloseable {
@@ -119,18 +116,11 @@ internal class ServiceBinder(@Volatile private var data: Data? = null) : ISagerN
         synchronized(callbacksAccess) { callbacks.unregister(cb) }
     }
 
-    override fun urlTest(): Int {
-        if (data?.proxy?.box == null) {
-            error("core not started")
-        }
-        try {
-            return Libcore.urlTest(
-                data!!.proxy!!.box, DataStore.connectionTestURL, 3000
-            )
-        } catch (e: Exception) {
-            error(Protocols.genFriendlyMsg(e.readableMessage))
-        }
-    }
+    private val connectionTest = ServiceUrlTest(this) { data }
+
+    internal fun invalidateUrlTestSelection() = connectionTest.selectionChanged()
+
+    override fun urlTest(callback: IUrlTestCallback) = connectionTest.start(callback)
 
     fun stateChanged(s: State, msg: String?) = launch {
         val profileName = profileName

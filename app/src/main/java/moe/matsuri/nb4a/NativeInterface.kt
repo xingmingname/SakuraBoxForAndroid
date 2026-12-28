@@ -42,24 +42,18 @@ class NativeInterface : BoxPlatformInterface, NB4AInterface {
     override fun findConnectionOwner(
         ipProto: Int, srcIp: String, srcPort: Int, destIp: String, destPort: Int
     ): Int {
-        return SagerNet.connectivity.getConnectionOwnerUid(
+        val uid = SagerNet.connectivity.getConnectionOwnerUid(
             ipProto, InetSocketAddress(srcIp, srcPort), InetSocketAddress(destIp, destPort)
         )
+        check(uid >= 0) { "Connection owner unavailable" }
+        return uid
     }
 
     override fun packageNameByUid(uid: Int): String {
         PackageCache.awaitLoadSync()
 
-        if (uid <= 1000L) {
-            return "android"
-        }
-
-        val packageNames = PackageCache.uidMap[uid]
-        if (!packageNames.isNullOrEmpty()) for (packageName in packageNames) {
-            return packageName
-        }
-
-        error("unknown uid $uid")
+        // A shared UID cannot prove which of its packages created the socket.
+        return PackageCache[uid]?.singleOrNull().orEmpty()
     }
 
     override fun uidByPackageName(packageName: String): Int {
@@ -82,21 +76,22 @@ class NativeInterface : BoxPlatformInterface, NB4AInterface {
     }
 
     override fun selector_OnProxySelected(selectorTag: String, tag: String) {
+        DataStore.baseService?.data?.binder?.invalidateUrlTestSelection()
         if (selectorTag != "proxy") {
             Logs.d("other selector: $selectorTag")
             return
         }
         Libcore.resetAllConnections(true)
         DataStore.baseService?.apply {
+            val running = data.proxy ?: return
             runOnDefaultDispatcher {
-                val id = data.proxy!!.config.profileTagMap
-                    .filterValues { it == tag }.keys.firstOrNull() ?: -1
+                val id = running.config.profileTagMap.entries
+                    .firstOrNull { it.value == tag }?.key ?: return@runOnDefaultDispatcher
                 val ent = SagerDatabase.proxyDao.getById(id) ?: return@runOnDefaultDispatcher
-                // traffic & title
-                data.proxy?.apply {
-                    displayProfileName = ServiceNotification.genTitle(ent)
-                    data.notification?.postNotificationTitle(displayProfileName)
-                }
+                if (data.proxy !== running || !data.state.connected ||
+                    running.box.dashboardSelectedOutbound() != tag) return@runOnDefaultDispatcher
+                running.displayProfileName = ServiceNotification.genTitle(ent)
+                data.notification?.postNotificationTitle(running.displayProfileName)
                 // post binder
                 data.binder.broadcast { b ->
                     b.cbSelectorUpdate(id)

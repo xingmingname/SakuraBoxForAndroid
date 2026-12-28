@@ -21,6 +21,7 @@ import io.nekohasekai.sagernet.fmt.naive.buildNaiveConfig
 import io.nekohasekai.sagernet.fmt.naive.toUri
 import io.nekohasekai.sagernet.fmt.shadowsocks.*
 import moe.matsuri.nb4a.proxy.shadowtls.ShadowTLSBean
+import io.nekohasekai.sagernet.fmt.snell.SnellBean
 import io.nekohasekai.sagernet.fmt.socks.SOCKSBean
 import io.nekohasekai.sagernet.fmt.socks.toUri
 import io.nekohasekai.sagernet.fmt.ssh.SSHBean
@@ -76,6 +77,7 @@ data class ProxyEntity(
     var chainBean: ChainBean? = null,
     var nekoBean: NekoBean? = null,
     var configBean: ConfigBean? = null,
+    var snellBean: SnellBean? = null,
 ) : Serializable() {
 
     companion object {
@@ -97,6 +99,7 @@ data class ProxyEntity(
         const val TYPE_ANYTLS = 22
         const val TYPE_SUDOKU = 23
         const val TYPE_NAKIS = 24
+        const val TYPE_SNELL = 25
 
         const val TYPE_CONFIG = 998
         const val TYPE_NEKO = 999
@@ -183,6 +186,7 @@ data class ProxyEntity(
             TYPE_ANYTLS -> anyTLSBean = KryoConverters.anyTLSDeserialize(byteArray)
             TYPE_SUDOKU -> sudokuBean = KryoConverters.sudokuDeserialize(byteArray)
             TYPE_NAKIS -> nakisBean = KryoConverters.nakisDeserialize(byteArray)
+            TYPE_SNELL -> snellBean = KryoConverters.snellDeserialize(byteArray)
             TYPE_CHAIN -> chainBean = KryoConverters.chainDeserialize(byteArray)
             TYPE_NEKO -> nekoBean = KryoConverters.nekoDeserialize(byteArray)
             TYPE_CONFIG -> configBean = KryoConverters.configDeserialize(byteArray)
@@ -206,6 +210,7 @@ data class ProxyEntity(
         TYPE_ANYTLS -> "AnyTLS"
         TYPE_SUDOKU -> "Sudoku"
         TYPE_NAKIS -> "Nakis"
+        TYPE_SNELL -> "Snell v${snellBean!!.version}"
         TYPE_CHAIN -> chainName
         TYPE_NEKO -> nekoBean!!.displayType()
         TYPE_CONFIG -> configBean!!.displayType()
@@ -233,6 +238,7 @@ data class ProxyEntity(
             TYPE_ANYTLS -> anyTLSBean
             TYPE_SUDOKU -> sudokuBean
             TYPE_NAKIS -> nakisBean
+            TYPE_SNELL -> snellBean
             TYPE_CHAIN -> chainBean
             TYPE_NEKO -> nekoBean
             TYPE_CONFIG -> configBean
@@ -258,6 +264,7 @@ data class ProxyEntity(
             if (!it.echConfig.isNullOrBlank() || !it.alpn.isNullOrBlank() || !it.certificates.isNullOrBlank()) return false
         }
         return when (requireBean()) {
+            is SnellBean -> false
             is SSHBean -> false
             is WireGuardBean -> false
             is ShadowTLSBean -> false
@@ -348,30 +355,20 @@ data class ProxyEntity(
     }
 
     fun singMux(): MultiplexOptions? {
-        return when (type) {
-            TYPE_VMESS -> MultiplexOptions().apply {
-                enabled = vmessBean!!.enableMux
-                padding = vmessBean!!.muxPadding
-                max_streams = vmessBean!!.muxConcurrency
-                protocol = when (vmessBean!!.muxType) {
-                    1 -> "smux"
-                    2 -> "yamux"
-                    else -> "h2mux"
-                }
+        val bean = when (type) {
+            TYPE_VMESS -> vmessBean!!
+            TYPE_TROJAN -> trojanBean!!
+            else -> return null
+        }
+        return MultiplexOptions().apply {
+            enabled = bean.enableMux
+            padding = bean.muxPadding
+            max_streams = bean.muxConcurrency
+            protocol = when (bean.muxType) {
+                1 -> "smux"
+                2 -> "yamux"
+                else -> "h2mux"
             }
-
-            TYPE_TROJAN -> MultiplexOptions().apply {
-                enabled = trojanBean!!.enableMux
-                padding = trojanBean!!.muxPadding
-                max_streams = trojanBean!!.muxConcurrency
-                protocol = when (trojanBean!!.muxType) {
-                    1 -> "smux"
-                    2 -> "yamux"
-                    else -> "h2mux"
-                }
-            }
-
-            else -> null
         }
     }
 
@@ -392,6 +389,7 @@ data class ProxyEntity(
         anyTLSBean = null
         sudokuBean = null
         nakisBean = null
+        snellBean = null
         chainBean = null
         configBean = null
         nekoBean = null
@@ -462,6 +460,11 @@ data class ProxyEntity(
                 shadowTLSBean = bean
             }
 
+            is SnellBean -> {
+                type = TYPE_SNELL
+                snellBean = bean
+            }
+
             is NakisBean -> {
                 type = TYPE_NAKIS
                 nakisBean = bean
@@ -516,6 +519,7 @@ data class ProxyEntity(
                 TYPE_ANYTLS -> AnyTLSSettingsActivity::class.java
                 TYPE_SUDOKU -> SudokuSettingsActivity::class.java
                 TYPE_NAKIS -> NakisSettingsActivity::class.java
+                TYPE_SNELL -> SnellSettingsActivity::class.java
                 TYPE_CHAIN -> ChainSettingsActivity::class.java
                 TYPE_CONFIG -> ConfigSettingActivity::class.java
                 else -> throw IllegalArgumentException()

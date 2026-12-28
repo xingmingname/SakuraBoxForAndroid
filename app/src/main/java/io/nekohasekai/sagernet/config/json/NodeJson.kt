@@ -20,7 +20,7 @@ object NodeJson {
     data class State(val mode: Int, val outbound: String, val full: String, val legacyMask: Int = 0)
     fun state(bean: AbstractBean): State {
         val mode = bean.jsonMode ?: NONE
-        if (mode !in setOf(LEGACY, NONE, OUTBOUND, FULL)) throw Invalid(ErrorKind.UNSUPPORTED, "Unknown JSON mode")
+        if (mode !in LEGACY..FULL) throw Invalid(ErrorKind.UNSUPPORTED, "Unknown JSON mode")
         return State(mode, bean.customOutboundJson.orEmpty(), bean.customConfigJson.orEmpty(), bean.jsonLegacyMask ?: 0)
     }
     fun enabled(bean: AbstractBean) = state(bean).let { it.mode in OUTBOUND..FULL || it.mode == LEGACY && (it.outbound.isNotBlank() || it.full.isNotBlank()) }
@@ -96,7 +96,9 @@ object NodeJson {
         return v.asString
     }
 
-    fun outbound(text: String, tag: String): JsonObject = parse(text).apply {
+    fun outbound(text: String, tag: String): JsonObject = outbound(parse(text), tag)
+
+    internal fun outbound(parsed: JsonObject, tag: String): JsonObject = parsed.apply {
         if (has("inbounds") || has("outbounds") || has("route")) throw Invalid(ErrorKind.STRUCTURE, "Expected one outbound, not a full configuration")
         val type = string(this, "type").orEmpty()
         if (type.isBlank()) throw Invalid(ErrorKind.MISSING, "outbound.type is required")
@@ -119,7 +121,7 @@ object NodeJson {
         outs.forEachIndexed { i, out ->
             val tag = string(out, "tag") ?: i.toString()
             if (!tags.add(tag)) throw Invalid(ErrorKind.REFERENCE, "Duplicate outbound tag: $tag")
-            if (string(out, "type") in setOf("vless", "vmess", "trojan", "shadowsocks", "anytls", "sudoku", "nakis", "hysteria", "hysteria2", "tuic", "http", "socks", "ssh")) {
+            if (string(out, "type") in setOf("vless", "vmess", "trojan", "shadowsocks", "anytls", "sudoku", "nakis", "snell", "hysteria", "hysteria2", "tuic", "http", "socks", "ssh")) {
                 if (string(out, "server").isNullOrBlank()) throw Invalid(ErrorKind.MISSING, "outbounds[$i].server is required")
                 val port = out.get("server_port")
                 val hopping = string(out, "type") in setOf("hysteria", "hysteria2") && out.has("server_ports")
@@ -258,7 +260,7 @@ object NodeJson {
         val automatic = defaultInterface.isEmpty() && route?.get("auto_detect_interface")?.asBoolean == true
         val defaultBound = defaultInterface in physicalInterfaces
         val dialerTypes = setOf("direct", "socks", "http", "shadowsocks", "vmess", "vless", "trojan",
-            "hysteria", "hysteria2", "tuic", "anytls", "sudoku", "nakis", "ssh", "shadowtls", "wireguard",
+            "hysteria", "hysteria2", "tuic", "anytls", "sudoku", "nakis", "snell", "ssh", "shadowtls", "wireguard",
             "udp", "tcp", "tls", "https", "quic", "h3", "dhcp")
         fun check(options: JsonObject, path: String) {
             if (!string(options, "detour").isNullOrEmpty()) return
@@ -304,13 +306,22 @@ object NodeJson {
 
     // Global patches may replace the outbound list; an explicit node source still owns its entry.
     fun restoreOutbounds(config: MutableMap<String, Any?>, sources: Map<String, Map<String, Any?>>) {
-        for ((tag, source) in sources) {
-            val key = if (source["type"] == "wireguard") "endpoints" else "outbounds"
-            val other = if (key == "endpoints") "outbounds" else "endpoints"
-            (config[other] as? List<*>)?.let { list -> config[other] = list.filter { (it as? Map<*, *>)?.get("tag") != tag } }
-            val entries = (config[key] as? List<*>)?.toMutableList() ?: mutableListOf()
-            val index = entries.indexOfFirst { (it as? Map<*, *>)?.get("tag") == tag }
-            if (index < 0) entries.add(source) else entries[index] = source
+        if (sources.isEmpty()) return
+        // Replace only the first occurrence, remove wrong-kind entries and append missing
+        // tags in source order. Rebuilding a list for each profile was quadratic.
+        for (key in listOf("outbounds", "endpoints")) {
+            val endpoints = key == "endpoints"
+            val pending = sources.filterTo(linkedMapOf()) { (_, value) -> (value["type"] == "wireguard") == endpoints }
+            val existing = config[key] as? List<*>
+            if (existing == null && pending.isEmpty()) continue
+            val entries = ArrayList<Any?>(existing?.size ?: pending.size)
+            for (entry in existing.orEmpty()) {
+                val tag = (entry as? Map<*, *>)?.get("tag") as? String
+                val source = tag?.let { sources[it] }
+                if (source != null && (source["type"] == "wireguard") != endpoints) continue
+                entries.add(if (tag == null) entry else pending.remove(tag) ?: entry)
+            }
+            entries.addAll(pending.values)
             config[key] = entries
         }
     }

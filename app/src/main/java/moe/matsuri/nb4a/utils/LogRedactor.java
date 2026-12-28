@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 /** Also sanitize pre-upgrade logs and native stderr when displaying/exporting. */
 public final class LogRedactor {
     private LogRedactor() {}
-    private static final String KEYS = "client_key_path|client-key-path|client_key|client-key|password|passwd|uuid|private_key|private-key|private_key_passphrase|private-key-passphrase|pre_shared_key|pre-shared-key|token|secret|authorization|cookie|username|auth|auth_str|auth-str";
+    private static final String KEYS = "client_key_path|client-key-path|client_key|client-key|password|passwd|psk|userkey|uuid|private_key|private-key|private_key_passphrase|private-key-passphrase|pre_shared_key|pre-shared-key|token|secret|authorization|cookie|username|auth|auth_str|auth-str";
     private static final Pattern FIELD = Pattern.compile("(?:\"(?:" + KEYS + ")\"|\\b(?:" + KEYS + ")\\b)\\s*[:=]\\s*", Pattern.CASE_INSENSITIVE);
     private static final Pattern URI = Pattern.compile("[a-zA-Z][a-zA-Z0-9+.-]*://");
     private static final Pattern BEGIN = Pattern.compile("-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----");

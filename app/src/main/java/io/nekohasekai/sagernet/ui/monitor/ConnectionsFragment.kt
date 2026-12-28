@@ -19,7 +19,7 @@ import io.nekohasekai.sagernet.database.DashboardTrafficHistory
 import io.nekohasekai.sagernet.databinding.LayoutConnectionItemBinding
 import io.nekohasekai.sagernet.databinding.LayoutConnectionsBinding
 import io.nekohasekai.sagernet.ui.monitor.ConnectionMonitorClient
-import io.nekohasekai.sagernet.ui.monitor.DashboardCards
+import io.nekohasekai.sagernet.ui.monitor.DashboardSections
 import io.nekohasekai.sagernet.ui.monitor.DashboardConnection
 import io.nekohasekai.sagernet.ui.monitor.DashboardFilter
 import io.nekohasekai.sagernet.ui.monitor.DashboardPresenter
@@ -29,7 +29,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -47,21 +46,17 @@ class ConnectionsFragment : ToolbarFragment(R.layout.layout_connections) {
         val layout = LayoutConnectionsBinding.bind(view)
         binding = layout
         val filters = MutableStateFlow(DashboardFilter())
-        val days = MutableStateFlow(1)
-        val cards = DashboardCards(view.context, { filters.value = it(filters.value) }, { days.value = it })
+        val sections = DashboardSections(view.context) { filters.value = it }
         val rows = ConnectionsAdapter { id ->
             startActivity(Intent(requireContext(), ConnectionDetailsActivity::class.java)
                 .putExtra(ConnectionDetailsActivity.CONNECTION_ID, id))
         }
         layout.connectionsList.layoutManager = LinearLayoutManager(view.context)
         layout.connectionsList.itemAnimator = null
-        layout.connectionsList.adapter = ConcatAdapter(CardSection(cards.header), rows, CardSection(cards.footer))
+        layout.connectionsList.adapter = ConcatAdapter(StaticSection(sections.header), rows, StaticSection(sections.footer))
         val monitor = ConnectionMonitorClient(view.context, dashboard = true)
         client = monitor
         val presenter = DashboardPresenter(view.context)
-        viewLifecycleOwner.lifecycleScope.launch {
-            cards.showVersion(withContext(Dispatchers.Default) { runCatching { libcore.Libcore.versionBox() }.getOrDefault("") })
-        }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -69,7 +64,7 @@ class ConnectionsFragment : ToolbarFragment(R.layout.layout_connections) {
                         combine(monitor.state, filters) { state, filter ->
                             withContext(Dispatchers.IO) { presenter.frame(state, filter) }
                         }.collect { frame ->
-                            cards.render(frame)
+                            sections.render(frame)
                             // Keep at most one list diff pending.
                             suspendCancellableCoroutine<Unit> { continuation ->
                                 rows.submitList(frame.connections.rows) {
@@ -82,15 +77,13 @@ class ConnectionsFragment : ToolbarFragment(R.layout.layout_connections) {
                     }
                 }
                 launch {
-                    days.collectLatest { range ->
-                        while (isActive) {
-                            val now = System.currentTimeMillis()
-                            val history = withContext(Dispatchers.IO) {
-                                runCatching { DashboardTrafficHistory.read(now, range) }.getOrNull()
-                            }
-                            cards.renderHistory(history, range, now)
-                            delay(10_000)
+                    while (isActive) {
+                        val total = withContext(Dispatchers.IO) {
+                            // The shortest supported window also returns the lifetime totals.
+                            runCatching { DashboardTrafficHistory.read(System.currentTimeMillis(), days = 1).total }.getOrNull()
                         }
+                        sections.renderRecordedTotals(total)
+                        delay(10_000)
                     }
                 }
             }
@@ -115,7 +108,7 @@ class ConnectionsFragment : ToolbarFragment(R.layout.layout_connections) {
         super.onDestroyView()
     }
 
-    private class CardSection(private val content: View) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    private class StaticSection(private val content: View) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         override fun getItemCount() = 1
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             content.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,

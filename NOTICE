@@ -52,9 +52,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 gradle/wrapper/gradle-wrapper.jar is the Gradle bootstrap binary, required to invoke the pinned Wrapper.
 Other APK/AAR/SO and private signing files are deliberately excluded from source distribution.
 
-Nakis client wire and scheduling code is adapted from n-yarvex/nakis at
-01be745ee68c737a685999d0cc7cb47c9fb048ea and synchronized to
-40ce887879cdfc00cd74c52f88a24da7c1a1be00. Copyright (c) 2026 nyarvex.
+The legacy Nakis UUID client wire and scheduling code is adapted from n-yarvex/nakis at
+01be745ee68c737a685999d0cc7cb47c9fb048ea. The client was first synchronized to
+40ce887879cdfc00cd74c52f88a24da7c1a1be00 and now incorporates the protocol and
+UDP implementation from 33eb35178ad6c6774144baf562f589d612578603.
+The Key/NMUX outbound uses the client portions of n-yarvex/nakis at
+10441a8f1af5eec4869c17ca51bea93825c23e70 (libcore/nakis/internal).
+The standalone listener, CLI and server are excluded. DNS, dialing, trust
+roots and connection lifetime are integrated with the host.
+Copyright (c) 2026 nyarvex.
 See libcore/nakis/LICENSE for the MIT license.
 
 

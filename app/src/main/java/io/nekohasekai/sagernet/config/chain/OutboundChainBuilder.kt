@@ -6,11 +6,12 @@ import io.nekohasekai.sagernet.fmt.ConfigBuildResult.DashboardRoute
 import io.nekohasekai.sagernet.fmt.ConfigBuildResult.IndexEntity
 import io.nekohasekai.sagernet.fmt.LOCALHOST
 import io.nekohasekai.sagernet.fmt.NodeJson
-import io.nekohasekai.sagernet.fmt.ProtocolOptions
+import io.nekohasekai.sagernet.fmt.TAG_BLOCK
+import io.nekohasekai.sagernet.fmt.TAG_BYPASS
 import io.nekohasekai.sagernet.fmt.TAG_DIRECT
 import io.nekohasekai.sagernet.fmt.TAG_PROXY
 import io.nekohasekai.sagernet.fmt.buildNativeProfileOptions
-import io.nekohasekai.sagernet.fmt.configureOutboundResolver
+import io.nekohasekai.sagernet.fmt.applyProfileDialOptions
 import io.nekohasekai.sagernet.fmt.hysteria.HysteriaBean
 import io.nekohasekai.sagernet.fmt.setChainDetour
 import io.nekohasekai.sagernet.ktx.isIpAddress
@@ -42,17 +43,16 @@ internal class OutboundChainBuilder(
     val jsonOutbounds = mutableMapOf<String, SingBoxOption>()
 
     private val globalOutbounds = HashMap<Long, String>()
-    private val selectorNames = ArrayList<String>()
+    // Entries are only added, so suffixes already tried for a name never become free.
+    private val usedTags = hashSetOf(TAG_PROXY, TAG_DIRECT, TAG_BYPASS, TAG_BLOCK)
+    private val nextSuffix = HashMap<String, Int>()
 
-    private fun selectorName(name_: String): String {
-        var name = name_
-        var count = 0
-        while (selectorNames.contains(name)) {
-            count++
-            name = "$name_-$count"
-        }
-        selectorNames.add(name)
-        return name
+    private fun allocateTag(base: String): String {
+        if (usedTags.add(base)) return base
+        var suffix = nextSuffix[base] ?: 1
+        while (!usedTags.add("$base-$suffix")) suffix++
+        nextSuffix[base] = suffix + 1
+        return "$base-$suffix"
     }
 
     fun build(chainId: Long, entity: ProxyEntity): String {
@@ -77,40 +77,26 @@ internal class OutboundChainBuilder(
         val defaultServerDomainStrategy = serverDomainStrategy()
 
         profileList.forEachIndexed { index, proxyEntity ->
-            val jsonOutbound = proxyEntity.requireBean().jsonMode == NodeJson.OUTBOUND
-            val bean = if (jsonOutbound) proxyEntity.requireBean().clone() else proxyEntity.requireBean()
-            if (jsonOutbound) {
-                val raw = NodeJson.parse(bean.customOutboundJson)
+            val source = proxyEntity.requireBean()
+            val jsonOutbound = source.jsonMode == NodeJson.OUTBOUND
+            val bean = if (jsonOutbound) source.clone() else source
+            val raw = if (jsonOutbound) NodeJson.parse(bean.customOutboundJson) else null
+            if (raw != null) {
                 NodeJson.string(raw, "server")?.let { bean.serverAddress = it }
                 raw.get("server_port")?.let { bean.serverPort = it.asInt }
             }
 
-            // Outbound tag for this hop.
-            // profile2 (in) (global)   tag g-(id)
-            // profile1                 tag (chainTag)-(id)
-            // profile0 (out)           tag (chainTag)-(id) / single: "proxy"
-            var tagOut = "$chainTag-${proxyEntity.id}"
-
-            // needGlobal: can only contain one?
-            var needGlobal = false
-
-            // first profile set as global
-            if (index == profileList.lastIndex) {
-                needGlobal = true
-                tagOut = "g-" + proxyEntity.id
-                bypassDNSBeans += bean
+            // A shared first hop may already have a selector name or the primary tag.
+            // Resolve that actual tag before attaching the previous hop's detour.
+            val global = index == profileList.lastIndex
+            if (global) bypassDNSBeans += bean
+            val existingTag = if (global) globalOutbounds[proxyEntity.id] else null
+            val tagOut = existingTag ?: when {
+                buildSelector && index == 0 -> allocateTag(bean.displayName())
+                chainId == 0L && index == 0 -> TAG_PROXY
+                global -> allocateTag("g-${proxyEntity.id}")
+                else -> allocateTag("$chainTag-${proxyEntity.id}")
             }
-
-            // last profile set as "proxy"
-            if (chainId == 0L && index == 0) {
-                tagOut = TAG_PROXY
-            }
-
-            // selector human readable name
-            if (buildSelector && index == 0) {
-                tagOut = selectorName(bean.displayName())
-            }
-
 
             // chain rules
             if (index > 0) {
@@ -121,24 +107,18 @@ internal class OutboundChainBuilder(
                         outbound = tagOut
                     })
                 } else {
-                    setChainDetour(pastOutbound, tagOut)
+                    setChainDetour(pastOutbound, tagOut, pastEntity!!.requireBean())
                 }
             } else {
                 // index == 0 means last profile in chain / not chain
                 chainTagOut = tagOut
             }
 
-            // now tagOut is determined
-            if (needGlobal) {
-                globalOutbounds[proxyEntity.id]?.let {
-                    if (index == 0) chainTagOut = it // single, duplicate chain
-                    return@forEachIndexed
-                }
-                globalOutbounds[proxyEntity.id] = tagOut
-            }
+            if (existingTag != null) return@forEachIndexed
+            if (global) globalOutbounds[proxyEntity.id] = tagOut
 
-            if (jsonOutbound) {
-                currentOutbound = CustomSingBoxOption(NodeJson.outbound(bean.customOutboundJson, tagOut).toString())
+            if (raw != null) {
+                currentOutbound = CustomSingBoxOption(NodeJson.outbound(raw, tagOut).toString())
                 jsonOutbounds[tagOut] = currentOutbound
             } else if (proxyEntity.needExternal()) {
                 val localPort = mkPort()
@@ -182,9 +162,10 @@ internal class OutboundChainBuilder(
                             directDnsDomains.add("full:$serverAddress")
                         }
                     }
-                    configureOutboundResolver(this, defaultServerDomainStrategy, forTest)
-
-                    ProtocolOptions.applyTo(this, bean, proxyEntity.needExternal())
+                    applyProfileDialOptions(
+                        this, bean, proxyEntity.needExternal(), defaultServerDomainStrategy,
+                        forTest, chained = index != profileList.lastIndex,
+                    )
                     _hack_custom_config = NodeJson.legacyOutbound(bean)
                 }
                 _hack_config_map["tag"] = tagOut
@@ -235,7 +216,7 @@ internal class OutboundChainBuilder(
                 }
             }
 
-            if (currentOutbound is WireGuardEndpointOptions || jsonOutbound && NodeJson.string(NodeJson.parse(bean.customOutboundJson), "type") == "wireguard") {
+            if (currentOutbound is WireGuardEndpointOptions || raw != null && NodeJson.string(raw, "type") == "wireguard") {
                 config.endpoints.add(currentOutbound)
             } else {
                 config.outbounds.add(currentOutbound)

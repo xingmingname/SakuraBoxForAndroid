@@ -4,7 +4,7 @@
 
 ## 工具链
 
-- JDK 21、Go 1.26.9、Git 和 Bash。Windows 离线构建需要 PowerShell。若要重新生成品牌图标，另需 Python 和 Pillow。
+- JDK 21、Go 1.26.11、Git 和 Bash。Windows 离线构建需要 PowerShell。若要重新生成品牌图标，另需 Python 和 Pillow。
 - Android SDK platform 35、Build Tools 35.0.1、NDK 27.0.12077973。应用最低版本为 Android API 21。
 - Gradle 使用仓库的 Wrapper。SDK 与 JDK 路径通过 ANDROID_HOME 和 JAVA_HOME 配置。
 - sing-box、libneko 和 gomobile 的固定提交记录在 buildScript/lib/core/get_source_env.sh。源码准备脚本会应用 buildScript/lib/core/patches 中的适配。

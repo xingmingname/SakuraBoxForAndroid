@@ -1,202 +1,92 @@
 package io.nekohasekai.sagernet.group
 
-import android.annotation.SuppressLint
-import androidx.core.net.toUri
-import io.nekohasekai.sagernet.R
-import io.nekohasekai.sagernet.database.DataStore
+import androidx.room.withTransaction
+import io.nekohasekai.sagernet.GroupType
 import io.nekohasekai.sagernet.database.GroupManager
-import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.ProxyGroup
 import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.database.SubscriptionBean
-import io.nekohasekai.sagernet.fmt.AbstractBean
 import io.nekohasekai.sagernet.ktx.Logs
-import io.nekohasekai.sagernet.ktx.USER_AGENT
-import io.nekohasekai.sagernet.ktx.app
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runInterruptible
-import libcore.Libcore
-import moe.matsuri.nb4a.utils.ImportLimits
-import moe.matsuri.nb4a.utils.Util
 
-@Suppress("EXPERIMENTAL_API_USAGE")
-object RawUpdater : GroupUpdater() {
+internal object RawUpdater {
 
-    override suspend fun doUpdate(
+    suspend fun doUpdate(
         proxyGroup: ProxyGroup,
         subscription: SubscriptionBean,
         userInterface: GroupManager.Interface?,
-        byUser: Boolean
+        byUser: Boolean,
+        onCommitted: suspend (ProxyGroup) -> Unit,
     ) {
+        val downloaded = loadSubscription(subscription, proxyGroup.usesDefaultSubscriptionName())
+        val namedProfiles = normalizeSubscriptionNames(downloaded.profiles)
 
-        val namedProfiles = normalizeSubscriptionNames(loadProfiles(proxyGroup, subscription))
+        if (subscription.forceResolve) {
+            val progress = GroupUpdater.Progress(namedProfiles.size)
+            GroupUpdater.progress[proxyGroup.id] = progress
+            GroupManager.postReload(proxyGroup.id)
+            resolveSubscriptionAddresses(namedProfiles) {
+                progress.advance()
+                GroupManager.postReload(proxyGroup.id)
+            }
+        }
 
-        if (subscription.forceResolve) forceResolve(namedProfiles, proxyGroup.id)
-
-        currentCoroutineContext().ensureActive()
-        val exists = SagerDatabase.proxyDao.getByGroup(proxyGroup.id)
-        val (proxies, duplicate) = if (subscription.deduplication) {
+        val (profiles, duplicateNames) = if (subscription.deduplication) {
             deduplicateSubscriptionProfiles(namedProfiles)
         } else {
             namedProfiles to emptyList()
         }
 
-        Logs.d("New profiles: ${proxies.size}")
+        val database = SagerDatabase.instance
+        val (committedGroup, plan) = database.withTransaction {
+            val context = currentCoroutineContext()
+            context.ensureActive()
+            val groupDao = database.groupDao()
+            val proxyDao = database.proxyDao()
+            val group = checkNotNull(groupDao.getById(proxyGroup.id)) { "Subscription group was removed" }
+            val current = checkNotNull(group.subscription) { "Group is no longer a subscription" }
+            check(group.type == GroupType.SUBSCRIPTION &&
+                current.link == subscription.link &&
+                current.forceResolve == subscription.forceResolve &&
+                current.deduplication == subscription.deduplication &&
+                current.updateWhenConnectedOnly == subscription.updateWhenConnectedOnly &&
+                current.customUserAgent == subscription.customUserAgent
+            ) { "Subscription settings changed during update" }
 
-        val nameMap = proxies.associateBy { bean ->
-            bean.displayName()
-        }
-
-        Logs.d("Unique profiles: ${nameMap.size}")
-
-        val toDelete = ArrayList<ProxyEntity>()
-        val toReplace = exists.mapNotNull { entity ->
-            val name = entity.displayName()
-            if (nameMap.contains(name)) name to entity else let {
-                toDelete.add(entity)
-                null
+            val plan = planSubscriptionUpdate(group.id, proxyDao.getByGroup(group.id), profiles) { context.ensureActive() }
+            // A previously imported node with an unsupported replacement was not removed
+            // by the provider. Abort before writing rather than silently deleting its row.
+            check(plan.deletes.none { it.displayName() in downloaded.unsupportedNames }) {
+                "Subscription contains an unsupported replacement for an existing node"
             }
-        }.toMap()
-
-        Logs.d("toDelete profiles: ${toDelete.size}")
-        Logs.d("toReplace profiles: ${toReplace.size}")
-
-        val toUpdate = ArrayList<ProxyEntity>()
-        val added = mutableListOf<String>()
-        val updated = mutableMapOf<String, String>()
-        val deleted = toDelete.map { it.displayName() }
-
-        var userOrder = 1L
-        var changed = toDelete.size
-        for ((name, bean) in nameMap.entries) {
-            if (toReplace.contains(name)) {
-                val entity = toReplace[name]!!
-                val existsBean = entity.requireBean()
-                // 更新订阅，保留自定义覆写设置
-                bean.customOutboundJson = existsBean.customOutboundJson
-                bean.customConfigJson = existsBean.customConfigJson
-                bean.jsonMode = existsBean.jsonMode
-                bean.jsonLegacyMask = existsBean.jsonLegacyMask
-                when {
-                    existsBean != bean -> {
-                        changed++
-                        entity.putBean(bean)
-                        toUpdate.add(entity)
-                        updated[entity.displayName()] = name
-
-                        Logs.d("Updated profile: $name")
-                    }
-
-                    entity.userOrder != userOrder -> {
-                        entity.putBean(bean)
-                        toUpdate.add(entity)
-                        entity.userOrder = userOrder
-
-                        Logs.d("Reordered profile: $name")
-                    }
-
-                    else -> {
-                        Logs.d("Ignored profile: $name")
-                    }
-                }
-            } else {
-                changed++
-                SagerDatabase.proxyDao.addProxy(
-                    ProxyEntity(
-                        groupId = proxyGroup.id, userOrder = userOrder
-                    ).apply {
-                        putBean(bean)
-                    })
-                added.add(name)
-                Logs.d("Inserted profile: $name")
+            for (node in plan.inserts) {
+                context.ensureActive()
+                proxyDao.addProxy(node)
             }
-            userOrder++
+            context.ensureActive()
+            check(proxyDao.updateProxy(plan.updates) == plan.updates.size) { "Subscription nodes changed during update" }
+            context.ensureActive()
+            check(proxyDao.deleteProxy(plan.deletes) == plan.deletes.size) { "Subscription nodes changed during update" }
+            val storedCount = proxyDao.countByGroup(group.id)
+            if (storedCount != profiles.size.toLong()) {
+                Logs.e("Exist profiles: $storedCount, new profiles: ${profiles.size}")
+            }
+
+            if (group.usesDefaultSubscriptionName()) {
+                downloaded.suggestedName?.let { group.name = it }
+            }
+            downloaded.userInfo?.let { current.subscriptionUserinfo = it }
+            current.lastUpdated = (System.currentTimeMillis() / 1000).toInt()
+            groupDao.updateGroup(group)
+            context.ensureActive()
+            group to plan
         }
-
-        SagerDatabase.instance.runInTransaction(java.util.concurrent.Callable {
-            toUpdate.forEach { profile -> SagerDatabase.proxyDao.getById(profile.id)?.let { current ->
-                io.nekohasekai.sagernet.fmt.NodeJson.copyState(current.requireBean(), profile.requireBean())
-            } }
-            SagerDatabase.proxyDao.updateProxy(toUpdate)
-        }).also {
-            Logs.d("Updated profiles: $it")
-        }
-
-        SagerDatabase.proxyDao.deleteProxy(toDelete).also {
-            Logs.d("Deleted profiles: $it")
-        }
-
-        val existCount = SagerDatabase.proxyDao.countByGroup(proxyGroup.id).toInt()
-
-        if (existCount != proxies.size) {
-            Logs.e("Exist profiles: $existCount, new profiles: ${proxies.size}")
-        }
-
-        subscription.lastUpdated = (System.currentTimeMillis() / 1000).toInt()
-        SagerDatabase.groupDao.updateGroup(proxyGroup)
-        finishUpdate(proxyGroup)
-
+        onCommitted(committedGroup)
         userInterface?.onUpdateSuccess(
-            proxyGroup, changed, added, updated, deleted, duplicate, byUser
+            committedGroup, plan.changedCount, plan.addedNames, plan.updatedNames, plan.deletedNames, duplicateNames, byUser,
         )
     }
-
-    @SuppressLint("Recycle")
-    private suspend fun loadProfiles(proxyGroup: ProxyGroup, subscription: SubscriptionBean): List<AbstractBean> {
-        val link = subscription.link
-        var proxies: List<AbstractBean>
-        if (link.startsWith("content://")) {
-            val contentText = runInterruptible(Dispatchers.IO) {
-                app.contentResolver.openInputStream(link.toUri())?.use { ImportLimits.readUtf8(it) }
-            }
-
-            proxies = contentText?.let { SubscriptionParser.parseRaw(contentText) }
-                ?: error(app.getString(R.string.no_proxies_found_in_subscription))
-        } else {
-
-            val proxyPort = DataStore.mixedPort
-            val client = if (subscription.updateWhenConnectedOnly) {
-                Libcore.newSocks5OnlyHttpClient(proxyPort)
-            } else {
-                Libcore.newHttpClient().apply {
-                    trySocks5(proxyPort)
-                    tryH3Direct()
-                }
-            }
-            try {
-                val response = client.apply {
-                    when (DataStore.appTLSVersion) {
-                        "1.3" -> restrictedTLS()
-                    }
-                }.newRequest().apply {
-                    if (DataStore.allowInsecureOnRequest) {
-                        allowInsecure()
-                    }
-                    setURL(subscription.link)
-                    setUserAgent(subscription.customUserAgent.takeIf { it.isNotBlank() } ?: USER_AGENT)
-                }.execute()
-                proxies = SubscriptionParser.parseRaw(Util.getStringBox(response.contentString))
-                    ?: error(app.getString(R.string.no_proxies_found))
-
-                subscription.subscriptionUserinfo =
-                    Util.getStringBox(response.getHeader("Subscription-Userinfo"))
-
-                // 修改默认名字
-                if (proxyGroup.name?.startsWith("Subscription #") == true) {
-                    var remoteName = Util.getStringBox(response.getHeader("content-disposition"))
-                    if (remoteName.isNotBlank()) {
-                        remoteName = Util.decodeFilename(remoteName)
-                        if (remoteName.isNotBlank()) {
-                            proxyGroup.name = remoteName
-                        }
-                    }
-                }
-            } finally {
-                client.close()
-            }
-        }
-        return proxies
-    }
 }
+
+private fun ProxyGroup.usesDefaultSubscriptionName() = name?.startsWith("Subscription #") == true

@@ -11,6 +11,11 @@ import android.os.Build
 import android.os.Bundle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import android.os.RemoteException
 import android.view.KeyEvent
 import android.view.MenuItem
@@ -26,9 +31,11 @@ import io.nekohasekai.sagernet.BuildConfig
 import io.nekohasekai.sagernet.GroupType
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.appearance.ui.AppearanceActivity
 import io.nekohasekai.sagernet.branding.BrandThemeManager
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.aidl.ISagerNetService
+import io.nekohasekai.sagernet.aidl.IUrlTestCallback
 import io.nekohasekai.sagernet.aidl.SpeedDisplayData
 import io.nekohasekai.sagernet.aidl.TrafficData
 import io.nekohasekai.sagernet.bg.BaseService
@@ -45,7 +52,6 @@ import io.nekohasekai.sagernet.fmt.KryoConverters
 import io.nekohasekai.sagernet.fmt.PluginEntry
 import io.nekohasekai.sagernet.group.GroupInterfaceAdapter
 import io.nekohasekai.sagernet.group.GroupUpdater
-import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.alert
 import io.nekohasekai.sagernet.ktx.isPreview
 import io.nekohasekai.sagernet.ktx.launchCustomTab
@@ -66,13 +72,12 @@ class MainActivity : ThemedActivity(),
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        runCatching { BrandThemeManager.select(this, BrandThemeManager.current(this)) }
-            .onFailure { Logs.w(it) }
+        setTitle(appearanceTitle)
         io.nekohasekai.sagernet.shortcut.ShortcutIntents.upgradePinnedShortcuts(this)
 
         binding = LayoutMainBinding.inflate(layoutInflater)
         binding.fab.initProgress(binding.fabProgress)
-        binding.fab.applyBrand(BrandThemeManager.current(this))
+        binding.fab.applyBrand(BrandThemeManager.visual(this))
         if (themeResId !in intArrayOf(
                 R.style.Theme_SagerNet_Black
             )
@@ -110,7 +115,7 @@ class MainActivity : ThemedActivity(),
         DataStore.configurationStore.registerChangeListener(this)
         GroupManager.userInterface = GroupInterfaceAdapter(this)
 
-        if (intent?.action == Intent.ACTION_VIEW || intent?.action == Intent.ACTION_SEND) {
+        if (savedInstanceState == null && (intent?.action == Intent.ACTION_VIEW || intent?.action == Intent.ACTION_SEND)) {
             onNewIntent(intent)
         }
 
@@ -165,11 +170,26 @@ class MainActivity : ThemedActivity(),
         }
     }
 
-    fun urlTest(): Int {
-        if (!DataStore.serviceState.connected || connection.service == null) {
-            error("not started")
-        }
-        return connection.service!!.urlTest()
+    suspend fun urlTest(): Int {
+        check(DataStore.serviceState.connected) { "core not started" }
+        val service = checkNotNull(connection.service) { "core not started" }
+        return withTimeoutOrNull(5_000L) {
+            suspendCancellableCoroutine { continuation ->
+                val pending = AtomicReference(continuation)
+                continuation.invokeOnCancellation { pending.set(null) }
+                try {
+                    service.urlTest(object : IUrlTestCallback.Stub() {
+                        override fun completed(delay: Int, error: String?) {
+                            val receiver = pending.getAndSet(null) ?: return
+                            if (error == null) receiver.resume(delay)
+                            else receiver.resumeWithException(IllegalStateException(error))
+                        }
+                    })
+                } catch (error: RemoteException) {
+                    pending.getAndSet(null)?.resumeWithException(error)
+                }
+            }
+        } ?: error(getString(R.string.connection_test_timeout))
     }
 
     suspend fun importSubscription(uri: Uri) {
@@ -365,7 +385,7 @@ class MainActivity : ThemedActivity(),
             R.id.nav_settings -> displayFragment(SettingsFragment())
             R.id.nav_brand_theme -> {
                 binding.drawerLayout.closeDrawers()
-                startActivity(Intent(this, BrandThemeActivity::class.java))
+                startActivity(Intent(this, AppearanceActivity::class.java))
                 return true
             }
             R.id.nav_traffic -> displayFragment(WebviewFragment())
@@ -439,6 +459,7 @@ class MainActivity : ThemedActivity(),
 
     override fun cbSelectorUpdate(id: Long) {
         val old = DataStore.selectedProxy
+        if (old != id) binding.stats.cancelConnectionTest()
         DataStore.selectedProxy = id
         DataStore.currentProfile = id
         runOnDefaultDispatcher {
@@ -463,7 +484,7 @@ class MainActivity : ThemedActivity(),
 
     override fun onResume() {
         super.onResume()
-        binding.fab.applyBrand(BrandThemeManager.current(this))
+        binding.fab.applyBrand(BrandThemeManager.visual(this))
     }
 
     override fun onStart() {
@@ -472,6 +493,7 @@ class MainActivity : ThemedActivity(),
     }
 
     override fun onStop() {
+        binding.stats.cancelConnectionTest()
         connection.updateConnectionId(SagerConnection.CONNECTION_ID_MAIN_ACTIVITY_BACKGROUND)
         super.onStop()
     }

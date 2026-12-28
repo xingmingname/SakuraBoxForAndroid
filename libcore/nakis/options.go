@@ -18,7 +18,7 @@ import (
 )
 
 const Type = "nakis"
-const UpstreamCommit = "33eb35178ad6c6774144baf562f589d612578603"
+const LegacyUpstreamCommit = "33eb35178ad6c6774144baf562f589d612578603"
 
 const (
 	FrameCap   = BufMax - 2
@@ -30,9 +30,16 @@ const (
 type OutboundOptions struct {
 	option.DialerOptions
 	option.ServerOptions
-	// Additional official client endpoints share UUID, SNI, pins, and ECH.
+	// The presence of a Key selects NMUX, never a conversion from a legacy UUID.
+	Key              *string             `json:"key,omitempty"`
+	Security         string              `json:"security,omitempty"`
+	DoH              []string            `json:"doh,omitempty"`
+	MaxCarriers      *int                `json:"max_carriers,omitempty"`
+	MaxStreams       *int                `json:"max_streams,omitempty"`
+	Window           *int                `json:"window,omitempty"`
+	MaxWindow        *int                `json:"max_window,omitempty"`
 	ServerAlternates []string            `json:"server_alternates,omitempty"`
-	UUID             string              `json:"uuid"`
+	UUID             string              `json:"uuid,omitempty"`
 	TLS              *bool               `json:"tls,omitempty"`
 	SNI              string              `json:"sni,omitempty"`
 	TLSPins          []string            `json:"tls_pins,omitempty"`
@@ -84,6 +91,10 @@ func positiveDuration(value badoption.Duration, fallback time.Duration) time.Dur
 
 // ValidateOptions is also used by the socket-free internal config check.
 func ValidateOptions(options OutboundOptions) error {
+	if options.modern() {
+		_, err := modernConfig(options)
+		return err
+	}
 	_, err := resolveOptions(options)
 	return err
 }

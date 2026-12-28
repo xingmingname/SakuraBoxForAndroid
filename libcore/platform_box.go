@@ -5,26 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"libcore/procfs"
 	"log"
 	"net/netip"
 	"strings"
 	"syscall"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/process"
 	sblog "github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
-	N "github.com/sagernet/sing/common/network"
 )
-
-var boxPlatformInterfaceInstance adapter.PlatformInterface = &boxPlatformInterfaceWrapper{}
 
 type boxPlatformInterfaceWrapper struct {
 	myInterfaceAddresses []netip.Addr
+	interfaceMonitor     *platformInterfaceMonitor
 }
 
 var _ adapter.PlatformInterface = (*boxPlatformInterfaceWrapper)(nil)
@@ -64,19 +60,33 @@ func (w *boxPlatformInterfaceWrapper) OpenInterface(options *tun.Options, platfo
 	for _, prefix := range append(append([]netip.Prefix{}, options.Inet4Address...), options.Inet6Address...) {
 		w.myInterfaceAddresses = append(w.myInterfaceAddresses, prefix.Addr())
 	}
-	return tun.New(*options)
+	tunnel, err := tun.New(*options)
+	if err == nil && w.interfaceMonitor != nil {
+		if name, nameErr := tunnel.Name(); nameErr == nil {
+			w.interfaceMonitor.RegisterMyInterface(name)
+		}
+	}
+	return tunnel, err
 }
 
 func (*boxPlatformInterfaceWrapper) ProcessPlatformOptions(option.TunPlatformOptions) error {
 	return nil
 }
 func (*boxPlatformInterfaceWrapper) UsePlatformDefaultInterfaceMonitor() bool { return true }
-func (*boxPlatformInterfaceWrapper) CreateDefaultInterfaceMonitor(logger.Logger) tun.DefaultInterfaceMonitor {
-	return &interfaceMonitorStub{}
+func (w *boxPlatformInterfaceWrapper) CreateDefaultInterfaceMonitor(logger.Logger) tun.DefaultInterfaceMonitor {
+	if w.interfaceMonitor != nil {
+		return w.interfaceMonitor
+	}
+	return &platformInterfaceMonitor{}
 }
-func (*boxPlatformInterfaceWrapper) UsePlatformNetworkInterfaces() bool { return false }
-func (*boxPlatformInterfaceWrapper) NetworkInterfaces() ([]adapter.NetworkInterface, error) {
-	return nil, errors.New("Android network interface enumeration is not provided by the app bridge")
+func (w *boxPlatformInterfaceWrapper) UsePlatformNetworkInterfaces() bool {
+	return w.interfaceMonitor != nil
+}
+func (w *boxPlatformInterfaceWrapper) NetworkInterfaces() ([]adapter.NetworkInterface, error) {
+	if w.interfaceMonitor == nil {
+		return nil, errors.New("Android network interface enumeration is not provided by the app bridge")
+	}
+	return w.interfaceMonitor.networkInterfaces(), nil
 }
 func (*boxPlatformInterfaceWrapper) UnderNetworkExtension() bool              { return false }
 func (*boxPlatformInterfaceWrapper) NetworkExtensionIncludeAllNetworks() bool { return false }
@@ -88,38 +98,6 @@ func (*boxPlatformInterfaceWrapper) ReadWIFIState(context.Context) adapter.WIFIS
 		return adapter.WIFIState{}
 	}
 	return adapter.WIFIState{SSID: state[0], BSSID: state[1]}
-}
-func (*boxPlatformInterfaceWrapper) UsePlatformConnectionOwnerFinder() bool { return true }
-func (*boxPlatformInterfaceWrapper) FindConnectionOwner(request *adapter.FindConnectionOwnerRequest) (*adapter.ConnectionOwner, error) {
-	var uid int32
-	if useProcfs {
-		network := N.NetworkTCP
-		if request.IpProtocol == syscall.IPPROTO_UDP {
-			network = N.NetworkUDP
-		}
-		sourceAddress, err := netip.ParseAddr(request.SourceAddress)
-		if err != nil {
-			return nil, err
-		}
-		destinationAddress, err := netip.ParseAddr(request.DestinationAddress)
-		if err != nil {
-			return nil, err
-		}
-		source := netip.AddrPortFrom(sourceAddress, uint16(request.SourcePort))
-		destination := netip.AddrPortFrom(destinationAddress, uint16(request.DestinationPort))
-		uid = procfs.ResolveSocketByProcSearch(network, source, destination)
-		if uid == -1 {
-			return nil, process.ErrNotFound
-		}
-	} else {
-		var err error
-		uid, err = intfBox.FindConnectionOwner(request.IpProtocol, request.SourceAddress, request.SourcePort, request.DestinationAddress, request.DestinationPort)
-		if err != nil {
-			return nil, err
-		}
-	}
-	packageName, _ := intfBox.PackageNameByUid(uid)
-	return &adapter.ConnectionOwner{UserId: uid, AndroidPackageNames: []string{packageName}}, nil
 }
 func (*boxPlatformInterfaceWrapper) UsePlatformWIFIMonitor() bool                 { return false }
 func (*boxPlatformInterfaceWrapper) UsePlatformNotification() bool                { return false }

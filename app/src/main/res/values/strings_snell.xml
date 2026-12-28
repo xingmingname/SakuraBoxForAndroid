@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="snell_name" translatable="false">Snell</string>
+    <string name="snell_psk">Pre-shared key (PSK)</string>
+    <string name="snell_psk_v6_hint">The sing-box Snell v6 server expects a PSK of 12–255 UTF-8 bytes.</string>
+    <string name="snell_userkey">User key</string>
+    <string name="snell_userkey_hint">For multi-user servers, enter the key if required. Maximum 255 UTF-8 bytes.</string>
+    <string name="snell_reuse">Reuse connections</string>
+    <string name="snell_reuse_hint">Reuse idle Snell connections without enabling general multiplexing.</string>
+    <string name="snell_network_default">Default (TCP and UDP)</string>
+    <string name="snell_obfs_mode">Obfuscation mode</string>
+    <string name="snell_obfs_host">Obfuscation host</string>
+    <string name="snell_obfs_none">None</string>
+    <string name="snell_obfs_tls">TLS obfuscation</string>
+    <string name="snell_mode">Traffic shaping mode</string>
+    <string name="snell_version_required">Select the Snell protocol version.</string>
+    <string name="snell_psk_required">Enter a pre-shared key.</string>
+    <string name="snell_userkey_too_long">The user key exceeds 255 UTF-8 bytes.</string>
+    <string name="snell_port_invalid">Enter a port from 1 to 65535.</string>
+
+    <string-array name="snell_versions" translatable="false">
+        <item>4</item>
+        <item>6</item>
+    </string-array>
+    <string-array name="snell_network_entries" translatable="false">
+        <item>@string/snell_network_default</item>
+        <item>TCP</item>
+        <item>UDP</item>
+    </string-array>
+    <string-array name="snell_network_values" translatable="false">
+        <item>""</item>
+        <item>tcp</item>
+        <item>udp</item>
+    </string-array>
+    <string-array name="snell_obfs_entries" translatable="false">
+        <item>@string/snell_obfs_none</item>
+        <item>HTTP</item>
+        <item>@string/snell_obfs_tls</item>
+    </string-array>
+    <string-array name="snell_obfs_values" translatable="false">
+        <item>none</item>
+        <item>http</item>
+        <item>tls</item>
+    </string-array>
+    <string-array name="snell_modes" translatable="false">
+        <item>default</item>
+        <item>unshaped</item>
+        <item>unsafe-raw</item>
+    </string-array>
+</resources>

@@ -36,15 +36,6 @@
             android:gravity="center"
             android:textAppearance="?attr/textAppearanceSubtitle1" />
 
-        <TextView
-            android:id="@+id/brand_description"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:gravity="center"
-            android:textAppearance="?attr/textAppearanceBody2"
-            android:textColor="?android:attr/textColorSecondary" />
-
         <ImageView
             android:id="@+id/brand_check"
             android:layout_width="20dp"

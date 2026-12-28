@@ -2,6 +2,8 @@ package libcore
 
 import (
 	"fmt"
+	"github.com/matsuridayo/libneko/speedtest"
+	"github.com/sagernet/sing-box/boxapi"
 	"libcore/device"
 )
 
@@ -46,4 +48,19 @@ func NewTestSingBoxInstance(config string, resolver LocalDNSTransport, control T
 	}
 	platform := &testPlatformInterface{new(boxPlatformInterfaceWrapper), control}
 	return newSingBoxInstance(config, &testLocalDNSTransport{resolver, control}, platform)
+}
+
+func UrlTest(i *BoxInstance, link string, timeout int32) (latency int32, err error) {
+	defer device.DeferPanicToError("box.UrlTest", func(err_ error) { err = err_ })
+	// test i
+	if i != nil {
+		return speedtest.UrlTest(i.urlTestClient(), link, timeout, speedtest.UrlTestStandard_RTT)
+	}
+	// test direct
+	instance := mainInstance.Load()
+	if instance == nil {
+		return speedtest.UrlTest(boxapi.CreateProxyHttpClient(nil, nil), link, timeout, speedtest.UrlTestStandard_RTT)
+	}
+	// test mainInstance
+	return speedtest.UrlTest(instance.urlTestClient(), link, timeout, speedtest.UrlTestStandard_RTT)
 }

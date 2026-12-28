@@ -33,10 +33,6 @@ class VpnService : BaseVpnService(),
 
     @Volatile var conn: ParcelFileDescriptor? = null
 
-    private var metered = false
-
-    override var upstreamInterfaceName: String? = null
-
     override suspend fun startProcesses() {
         DataStore.vpnService = this
         super.startProcesses() // launch proxy instance
@@ -133,16 +129,14 @@ class VpnService : BaseVpnService(),
         }
 
         updateUnderlyingNetwork(builder)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(metered)
 
         // app route
         val packageName = packageName
         val proxyApps = if (fullJson) !tun.includePackages.isNullOrEmpty() || !tun.excludePackages.isNullOrEmpty() else DataStore.proxyApps
         var bypass = if (fullJson) tun.includePackages.isNullOrEmpty() else DataStore.bypass
-        val workaroundSYSTEM = false /* DataStore.tunImplementation == TunImplementation.SYSTEM */
-        val needBypassRootUid = !fullJson && (workaroundSYSTEM || data.proxy!!.config.trafficMap.values.any {
-            it[0].hysteriaBean?.requiresRootBypass() == true
-        })
+        val needBypassRootUid = !fullJson && data.proxy!!.config.trafficMap.values.any {
+            it.firstOrNull()?.hysteriaBean?.requiresRootBypass() == true
+        }
 
         if (proxyApps || needBypassRootUid) {
             val individual = mutableSetOf<String>()
@@ -161,10 +155,9 @@ class VpnService : BaseVpnService(),
                 individual.addAll(if (fullJson) (if (bypass) tun.excludePackages.orEmpty() else tun.includePackages.orEmpty())
                     else DataStore.individual.split('\n').filter { it.isNotBlank() })
                 if (bypass && needBypassRootUid) {
-                    val individualNew = allApps.toMutableList()
-                    individualNew.removeAll(individual)
+                    val allowed = allApps.filterNot { it in individual }
                     individual.clear()
-                    individual.addAll(individualNew)
+                    individual.addAll(allowed)
                     bypass = false
                 }
             } else {
@@ -172,7 +165,7 @@ class VpnService : BaseVpnService(),
                 bypass = false
             }
 
-            val added = mutableListOf<String>()
+            var added = 0
 
             individual.apply {
                 // Allow Matsuri itself using VPN.
@@ -185,18 +178,14 @@ class VpnService : BaseVpnService(),
                     } else {
                         builder.addAllowedApplication(it)
                     }
-                    added.add(it)
-                } catch (ex: PackageManager.NameNotFoundException) {
+                    added++
+                } catch (_: PackageManager.NameNotFoundException) {
                     if (fullJson) throw IllegalArgumentException("JSON VPN references an application that is not installed")
-                    Logs.w(ex)
+                    Logs.w("VPN app filter skipped an uninstalled or unavailable package")
                 }
             }
 
-            if (!fullJson && bypass) {
-                Logs.d("Add bypass: ${added.joinToString(", ")}")
-            } else if (!fullJson) {
-                Logs.d("Add allow: ${added.joinToString(", ")}")
-            }
+            if (!fullJson) Logs.d("VPN app filter: bypass=$bypass, applied=$added")
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && fullJson) {
@@ -209,8 +198,7 @@ class VpnService : BaseVpnService(),
             builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOCALHOST, DataStore.mixedPort))
         }
 
-        metered = DataStore.meteredNetwork
-        if (Build.VERSION.SDK_INT >= 29) builder.setMetered(metered)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(DataStore.meteredNetwork)
         conn = builder.establish() ?: throw NullConnectionException()
 
         return conn!!.fd
@@ -218,9 +206,11 @@ class VpnService : BaseVpnService(),
 
     fun updateUnderlyingNetwork(builder: Builder? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-            SagerNet.underlyingNetwork?.let {
-                builder?.setUnderlyingNetworks(arrayOf(SagerNet.underlyingNetwork))
-                    ?: setUnderlyingNetworks(arrayOf(SagerNet.underlyingNetwork))
+            val networks = SagerNet.underlyingNetwork?.let { arrayOf(it) }
+            if (builder != null) {
+                builder.setUnderlyingNetworks(networks)
+            } else if (conn != null) {
+                setUnderlyingNetworks(networks)
             }
         }
     }
